@@ -2,17 +2,22 @@ import {createHeightSampler} from './height-sampler.js';
 export const EYE=1.65, RADIUS=.18;
 const BODY=1.83, STEP=.22, clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 export const places={
-  entrance:{position:[4.8,2.4,EYE],look:[3.8,6.2,2.5]},
+  entrance:{position:[4.61,3.06,EYE],look:[1.07,4.12,1.06]},
+  fireside:{position:[1.67,4.275,EYE],look:[.22,4.275,.64]},
+  chair:{position:[2.593,2.491,1.189],look:[.34,4.275,.77],seated:true},
+  aisle:{position:[2.395,5.15,EYE],look:[.32,3.889,1.01]},
+  tea:{position:[6.3,5.23,EYE],look:[6.36,6.13,.55]},
+  telescope:{position:[5.79,1.53,4.85],look:[5.18,2.36,3.77]},
   arrival:{position:[6.5,-18,1.584252136716107],look:[3.2,.6,4.2]},
   foyer:{position:[4.92,-1.25,EYE],look:[4.6,3.6,2.4]},
   porch:{position:[4.92,-5.2,1.608991605638958],look:[4.92,-1.25,1.65]},
   reading:{position:[6.45,7.18,1.185096],look:[3.4,6.4,1.4],seated:true},
   gallery:{position:[2.2,1.05,4.85],look:[3.8,1.8,4.0]},
-  writingDesk:{position:[3.2,3.05,1.65],look:[3.8,4.1,.88]},
+  writingDesk:{position:[3.59,2.54,1.65],look:[3.8,4.1,.88]},
   upstairsReading:{position:[3.3075735569000244, 1.707573652267456, 4.349999904632568],look:[6.136000633239746, 4.5360002517700195, 4.170000076293945],seated:true},
   chess:{position:[3.55,6.6,EYE],look:[2.65,6.95,.7]},
 };
-export const LADDER={minY:2.4,maxY:7.65,initialY:3.5};
+export const LADDER={minY:2.4,maxY:7.65,initialY:7.51};
 let ladderY=LADDER.initialY, motion=null, outdoor=()=>null, dynamics=[];
 const furniture=[
   [3.91,4.09,1.66,1.84],[7.06,7.24,1.66,1.84],
@@ -22,7 +27,7 @@ const furniture=[
   [2.2,3.1,6.50,7.40],[2.34,2.96,5.99,6.45],[2.34,2.96,7.45,7.98],
   [7.715,8.385,7.17,7.79],
   [1.735,3.915,.02,.525], // fixed TV cabinet
-  [.03,.56,3.11,5.44], // hearth body and projecting mantel
+  [.03,.84,3.11,5.44], // hearth body and projecting mantel
   [.43,1.66,0,.39], // retained lower south case
   [5.88,7.22,0,.25], // framed portrait bay
 ];
@@ -31,7 +36,7 @@ const upstairsFurniture=[[4.77128,5.58872,1.92396,2.83604],[2.726013422012329,3.
 const guards=[[[0.46,1.85],[1.35,1.85]],[[1.35,1.85],[1.35,3.0]],[[1.35,3.0],[5.85,3.0]],[[5.85,3.0],[5.85,1.85]],[[5.85,1.85],[7.3,1.85]],[[8.57,1.85],[8.9,1.85]],[[7.3,2.98],[8.57,2.98]],[[8.57,1.85],[8.57,2.98]],[[7.3,1.85],[7.3,1.96]]];
 const dynamicBoxes=[
   ['SecretDoor_v11_Root',[-.0275,.4225,3.2],[.3875,1.7075,5.8875]],
-  ['FoyerDoor_v11_Root',[4.425,-2.957,.04],[5.425,-2.743,2.27]],
+  ['FoyerDoor_v11_Root',[4.425,-2.983,.04],[5.425,-2.717,2.48]],
   ['TV_v15_Hinge_Left',[2.8375,.439,.683],[3.8625,.5295,1.843]],
   ['TV_v15_Hinge_Right',[1.7875,.439,.683],[2.8125,.5295,1.843]],
 ];
@@ -75,7 +80,7 @@ export function ladderView(y,eyeHeight=4.75){
 }
 export function shelfView(slot){
   const [x,h,z]=slot.p,access=shelfAccess(slot),y=-z;
-  if(access==='desk')return {feet:{x:3.2,y:3.05,z:0},ladder:false};
+  if(access==='desk')return {feet:{x:3.59,y:2.54,z:0},ladder:false};
   if(slot.wall==='West'){
     if(access==='ladder')return {feet:ladderView(y,h+.1),ladder:true};
     return {feet:{x:access==='ground'&&Math.abs(y-ladderY)<.6?2.02:1.45,y:clamp(y,.8,access==='gallery'?1.55:7.9),z:access==='gallery'?3.2:0},ladder:false};
@@ -110,7 +115,10 @@ export function floorAt(x,y,previous=0){
   // Framed inner opening and its small threshold, at ground level only.
   if(previous<.3&&y>=-.42&&y<=.32)return x>=4.49&&x<=5.36?0:null;
   if(previous<.3&&y<-.42){
-    if(y>=-2.62&&x>=3.755&&x<=6.095)return 0;
+    if(y>=-2.62&&x>=3.82&&x<=6.02){
+      if([[3.655,4.085,-1.695,-.555],[5.87,6.24,-1.665,-.755]].some(a=>rect(x,y,a)))return null;
+      return 0;
+    }
     if(y>=-3.15&&y< -2.62){
       const open=motion?.current.foyer>=90/95&&motion?.target.foyer===1;
       return open&&x>=4.65&&x<=5.24?.011:null;
@@ -125,6 +133,12 @@ export function floorAt(x,y,previous=0){
   if(Math.hypot(x-7.3,y-3.2)<.42)return null;
   if(stair!==null&&stair<2.12)return null;
   if(furniture.some(a=>rect(x,y,a)))return null;
+  // Oriented leather chair and the round side table. Leave a passable
+  // south aisle, including the approach between the chair and the bookcase.
+  const u=x-2.57,v=y-2.51;
+  const a=Math.abs(-.64*u-.768*v),b=Math.abs(.768*u-.64*v);
+  if(Math.hypot(Math.max(a-.39,0),Math.max(b-.38,0))<.105+RADIUS)return null;
+  if(Math.hypot(x-3.15,y-3.022)<.215+RADIUS)return null;
   if(Math.hypot(x-3.75,y-5.2)<.59)return null;
   if(x>.48&&x<1.84&&Math.abs(y-ladderY)<.59)return null;
   return 0;
@@ -140,10 +154,83 @@ export function stepPosition(pos,dx,dy){
 export function validStandpoint(feet){const h=floorAt(feet.x,feet.y,feet.z);return h!==null&&Math.abs(h-feet.z)<=STEP;}
 export function mechanismClear(key,feet){
   if(key==='secret')return false; // Retained export group is now a fixed bookcase.
-  if(key==='foyer')return feet.z>=2.27||!rect(feet.x,feet.y,[4.241,5.426,-2.958,-1.849]);
+  if(key==='foyer')return feet.z>=2.48||!rect(feet.x,feet.y,[4.205,5.435,-2.983,-1.84]);
   if(key==='television')return feet.z>=1.843||!rect(feet.x,feet.y,[1.469,4.181,.438,1.486]);
   return true;
 }
 export function ladderClear(from,to,feet){
   return !rect(feet.x,feet.y,[.42,1.65,Math.min(from,to)-.41,Math.max(from,to)+.41]);
+}
+
+// Plan a walk using the exact floor, stair, guard, door and furniture tests used
+// for free walking. Keep the vertical level in the search key under the gallery.
+export function walkRoute(from,to){
+  const stride=.10,dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+  function reach(a,b){
+    const n=Math.max(1,Math.ceil(dist(a,b)/.009));
+    let z=a.z;
+    for(let i=1;i<=n;i++){
+      const h=floorAt(a.x+(b.x-a.x)*i/n,a.y+(b.y-a.y)*i/n,z);
+      if(h===null||Math.abs(h-z)>STEP)return false;
+      z=h;
+    }
+    return Math.abs(z-b.z)<.12;
+  }
+  if(!validStandpoint(from)||!validStandpoint(to))return null;
+  if(reach(from,to))return [to];
+  const q=[],seen=new Set();
+  function weight(v){return dist(v,to)+Math.abs(v.z-to.z)*2+v.cost;}
+  function push(v){
+    v.priority=weight(v);let j=q.length;
+    while(j>0){const i=(j-1)>>1;if(q[i].priority<=v.priority)break;q[j]=q[i];j=i;}
+    q[j]=v;
+  }
+  function pop(){
+    const first=q[0],last=q.pop();
+    if(q.length){
+      let j=0;
+      while(2*j+1<q.length){
+        let k=2*j+1;if(k+1<q.length&&q[k+1].priority<q[k].priority)k++;
+        if(last.priority<=q[k].priority)break;
+        q[j]=q[k];j=k;
+      }
+      q[j]=last;
+    }
+    return first;
+  }
+  push({...from,cost:0});
+  const steps=[[-1,0],[1,0],[0,-1],[0,1],[1,1],[-1,1],[1,-1],[-1,-1]];
+  while(q.length&&seen.size<28000){
+    const p=pop();
+    if(dist(p,to)<.21&&reach(p,to)){
+      const list=[to];
+      for(let node=p;node;node=node.parent)list.push(node);
+      const out=[];
+      for(let k=list.length-1;k>0;){
+        let j=0;while(j<k-1&&!reach(list[k],list[j]))j++;
+        const {x,y,z}=list[j];out.push({x,y,z});k=j;
+      }
+      return out;
+    }
+    for(const [dx,dy] of steps){
+      const x=p.x+dx*stride,y=p.y+dy*stride;
+      if(y<Math.min(-3.23,from.y-2)||x<.1||x>8.73||y>8.16)continue;
+      const z=floorAt(x,y,p.z);
+      if(z===null||Math.abs(z-p.z)>STEP)continue;
+      const key=(Math.round(x*10)*600+Math.round(y*10))*50+Math.round(z*10);
+      if(seen.has(key))continue;
+      const next={x,y,z,parent:p,cost:p.cost+stride*(dx&&dy?Math.SQRT2:1)};
+      if(!reach(p,next))continue;
+      seen.add(key);push(next);
+    }
+  }
+  return null;
+}
+export function ladderStage(y){
+  const at=ladderView(y).y;
+  for(let i=0;i<=15;i++)for(const side of [-1,1]){
+    const stage={x:1.87,y:at+side*i*.08,z:0};
+    if(validStandpoint(stage)&&ladderClear(getLadderY(),at,stage))return stage;
+  }
+  return null;
 }

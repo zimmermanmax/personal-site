@@ -38,3 +38,81 @@ input,#book-dialog,#help-dialog,.result-title,#loading p{font-size:1rem}
 @media(max-width:415px){.topbar{padding-inline:10px}.topbar .primary span{display:none}.topbar .primary{padding-inline:14px}.topbar .fireside-link{padding-inline:9px}}
 @media(max-width:345px){.topbar .fireside-link svg{display:none}.wordmark{font-size:17px}}
 @media(max-height:485px){#loading h1{font-size:clamp(25px,9vh,42px);margin:8px 0}#loading p{margin:4px 0}#load-progress{margin:6px 0 12px}}
+
+/* Compact room controls, with a clear view when the eye is selected. */
+#loading{z-index:20}
+.hearth-actions,#quiet,.room-actions{background:#1e271ef0;border:1px solid #e1c99d52;border-radius:8px;backdrop-filter:blur(12px);color:#f3e4c9}
+.hearth-actions{position:fixed;left:30px;bottom:76px;display:flex;padding:5px}
+.hearth-actions button{border:none;background:transparent;min-height:44px;padding:9px 14px;font-size:.875rem}
+.hearth-actions button+button{border-left:1px solid #e1c99d33;border-radius:0 5px 5px 0}
+.hearth-actions button:hover,.room-actions button:hover{background:#f8e7c813}
+.room-actions{right:86px;bottom:76px;min-width:0;padding:5px;max-height:calc(100dvh - 166px);overflow:auto}
+.room-actions summary{padding:13px 15px;min-height:44px}
+.room-actions[open] summary{border-bottom:1px solid var(--line)}
+.room-actions button{border:none;margin:0;background:transparent;padding:10px 13px}
+.places-menu{display:grid;grid-template-columns:1fr 1fr;max-width:310px;border-bottom:1px solid var(--line);margin-bottom:4px}
+#quiet{position:fixed;right:30px;bottom:81px;display:grid;place-items:center;padding:0;width:44px;height:44px}
+#quiet:hover{background:#414d40}
+body.inspecting .hearth-actions,body.inspecting #quiet,body.quiet .topbar,body.quiet .controls,body.quiet .places,body.quiet .room-actions,body.quiet .hearth-actions,body.quiet .touchpad,body.quiet #hint,body.quiet .slash{display:none}
+body.quiet #quiet{opacity:.36;bottom:20px;right:20px}
+body.quiet #quiet:focus-visible,body.quiet #quiet:hover{opacity:1}
+#hint{bottom:142px;width:max-content;max-width:min(86vw,490px)}
+@media(max-width:930px),(pointer:coarse){
+  .hearth-actions{bottom:142px;left:16px}
+  #quiet{bottom:147px;right:16px}
+  .room-actions{bottom:142px;right:68px;max-height:calc(100dvh - 227px)}
+  #hint{bottom:auto;top:82px;max-width:calc(100vw - 32px)}
+  .touchpad{bottom:206px;left:16px}
+  .hearth-actions button{padding:8px 12px}
+  .room-actions[open]{right:16px;max-width:calc(100vw - 32px)}
+}
+@media(max-width:700px){
+  .hearth-actions,.room-actions{bottom:126px}
+  #quiet{bottom:131px}
+  .touchpad{bottom:192px}
+  .room-actions summary{padding:13px 8px}
+  .hearth-actions button,.room-actions summary{font-size:.82rem}
+}
+@media(max-width:380px){.hearth-actions button{padding-inline:6px}.room-actions summary{padding-inline:4px}.hearth-actions{left:10px}#quiet{right:10px}.room-actions{right:60px}}
+@media(max-height:520px){
+  .room-actions{bottom:12px;right:68px;max-height:calc(100dvh - 85px)}
+  .hearth-actions{bottom:12px;left:12px}
+  .controls{display:none}
+  .places{bottom:76px;width:min(365px,calc(100% - 200px))}
+  .touchpad{bottom:78px;left:12px;grid-template-columns:repeat(3,34px)}
+  #quiet{bottom:16px;right:14px}
+  #hint{display:none}
+  .topbar{padding:10px 15px}
+}
+
+/* The first view is the same fireside chair, rendered locally in Cycles. */
+#loading{background:linear-gradient(90deg,rgba(16,23,18,.98),rgba(16,23,18,.82) 26%,rgba(16,23,18,.08) 66%),url('./assets/walk28/welcome.jpg') 65% 53% / cover no-repeat #19211a;align-items:flex-start;padding-left:clamp(38px,8vw,190px)}
+#loading h1{text-align:left;color:#fff5e0;font-size:clamp(42px,5.35vw,90px);line-height:1.11;margin:20px 0}
+#loading h1 em{font-weight:400;color:#edd6b0}
+#loading p{max-width:370px;color:#eee7d8;font-size:.9rem;line-height:1.5}
+#loading progress{width:min(310px,76vw);margin:6px 0 28px;height:3px}
+#loading-fire{font-size:.94rem;padding:12px 19px}
+#loading-search{padding:9px 0;border:none;background:none;text-decoration:underline;text-decoration-color:#e0d3b180;text-underline-offset:5px;color:#f3e7cd;font-size:.875rem}
+body.inspecting #loading{display:none}
+@media(max-width:700px){
+  #loading{padding:0 28px calc(40px + env(safe-area-inset-bottom));justify-content:flex-end;background-image:linear-gradient(0deg,#101812 0%,#101812df 34%,#10181219 79%),url('./assets/walk28/welcome.jpg');background-position:68% 47%}
+  #loading h1{font-size:clamp(37px,9.4vw,58px);margin:18px 0 9px}
+  #loading p{font-size:.835rem}
+  .touchpad{display:grid}
+  #walk{display:none}
+}
+@media(max-height:520px){
+  #loading{padding:12px 27px;justify-content:center}
+  #loading h1{font-size:35px;margin:10px 0}
+  #loading p{margin:6px 0}
+  #loading progress{margin:4px 0 12px}
+  #loading .fireside-link{margin:0}
+  .places{bottom:12px;width:min(360px,calc(100vw - 444px))}
+  .places button{font-size:.77rem}
+}
+@media(max-height:520px) and (max-width:730px){
+  .places{bottom:77px;left:auto;right:12px;transform:none;width:min(360px,calc(100vw - 158px))}
+  .room-actions[open]{z-index:12}
+  .touchpad{left:8px;bottom:77px}
+}
+#loading-fire[hidden]{display:none}

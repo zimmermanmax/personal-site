@@ -124,6 +124,8 @@ export function attachMovingBooks(bookSet, manifest, mechanism) {
   const originalSelect = bookSet.select.bind(bookSet);
   bookSet.select = index => {originalSelect(index); highlight(index);};
   function update() {
+    const held=bookSet.held;
+    if(held!=null)bookSet.hold(null);
     mechanism.delta('SecretDoor_v11_Root', delta);
     channels.forEach(([mesh], channel) => {
       for (const entry of rest[channel]) mesh.setMatrixAt(entry.index, transformed.multiplyMatrices(delta, entry.value));
@@ -132,6 +134,7 @@ export function attachMovingBooks(bookSet, manifest, mechanism) {
     });
     bookSet.artwork?.update(delta,ids);
     highlight(selectedIndex);
+    if(held!=null)bookSet.hold(held);
   }
   update();
   return {

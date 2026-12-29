@@ -1,34 +1,33 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import {readInterior,loadInterior} from './room28.js';
 import { EYE, places, stepPosition, floorAt, shelfAccess, shelfView, ladderView, setLadderY, getLadderY, configureNavigation, refreshMechanisms, validStandpoint, mechanismClear, ladderClear } from './navigation.js';
 import {createMechanisms, attachMovingBooks} from './mechanisms.js';
-import {applySnowMaterial} from './snow-material.js';
+import {walkRoute,ladderStage,LADDER} from './navigation.js';
 import { createBooks, createInspection } from './books.js';
 import { createWoodland } from './woodland.js';
 import { createLighting } from './lighting.js';
 import { visibleBookHit } from './selection.js';
-import {prepareBottleGlass,createHearthFire} from './fire-glass.js';
+import {createHearthFire} from './fire-glass.js';
 import {createReviewDiagnostics} from './review-diagnostics.js';
 
 const $=id=>document.getElementById(id),canvas=$('room');
 const parameters=new URLSearchParams(location.search);
 const review=createReviewDiagnostics(['127.0.0.1','localhost','[::1]'].includes(location.hostname)&&parameters.has('review'));
-const previousFinish=false;
-const materialReview=false;
+let trail=null, destination=parameters.get('place')||'entrance', hour=parameters.get('light')==='dusk'?1:0;
+let stoodAt=null,bookScene,bookCamera;
 const ROOM_BASE='./assets/carriage-v20/room/';
-const CURRENT_ROOM_ASSET=ROOM_BASE+'carriage-room-v15.gltf';
 let lightingRig,hearthFire,mechanisms,movingBooks,curation={};
 const shelfNames={'to-read':'Want to read','currently-reading':'Currently reading','read':'Read'};
-let currentReads={links:{}},catalog=[],layout=[],books,room,ladder,renderer,scene,camera,weather,inspection;
+let currentReads={links:{}},catalog=[],layout=[],books,room,renderer,scene,camera,weather,inspection;
 let selected=null,activeShelf='all',yaw=0,pitch=0,feet={x:4.8,y:2.4,z:0},seated=false,ladderMode=false,ready=false;
-let lastTime=0,time=0,hovered=null,hintUntil=0,drag=null,lastHover=0,returnView=null,bookSpin=0;
+let lastTime=0,time=0,hovered=null,hintUntil=0,drag=null,lastHover=0,returnView=null;
 let hoverDirty=true;
 const keys=new Set(),raycaster=new THREE.Raycaster(),pointer=new THREE.Vector2(),lookEuler=new THREE.Euler(0,0,0,'YXZ');
 const pendingKeyTaps=new Set();
 const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
 const loadJSON=async url=>{const r=await fetch(url);if(!r.ok)throw new Error(`Could not load ${url}: ${r.status}`);return r.json();};
 function toast(message,duration=3300){$('hint').textContent=message;hintUntil=performance.now()+duration;}
-function releaseMouse(){if(document.pointerLockElement)document.exitPointerLock();keys.clear();pendingKeyTaps.clear();}
+function releaseMouse(){trail=null;if(document.pointerLockElement)document.exitPointerLock();keys.clear();pendingKeyTaps.clear();}
 function canWalk(){return ready&&selected===null&&!$('search-dialog').open&&!$('help-dialog').open&&!ladderMode&&!seated;}
 function walkBy(f,s,dt){
   const length=Math.hypot(f,s);if(!length||!canWalk())return;
@@ -44,15 +43,115 @@ function sizeRenderer(){
   renderer.setSize(innerWidth,innerHeight);
 }
 function enterPlace(name){
-  if(!ready||!places[name])return false;
-  const place=places[name];
+  if(!ready||!Object.hasOwn(places,name))return false;
+  const place=places[name];camera.fov=64;camera.updateProjectionMatrix();
+  if(name==='fireside'||name==='chair'||name==='aisle')parkLadder();
   const next={x:place.position[0],y:place.position[1],z:place.position[2]-(place.seated?1.17:EYE)};
   if(!place.seated){const h=floorAt(next.x,next.y,next.z);if(h===null){toast('This route is temporarily blocked.');return false;}next.z=h;}
   closeBook(false);releaseMouse();ladderMode=false;seated=!!place.seated;feet=next;
   camera.position.set(feet.x,feet.z+(seated?1.17:EYE),-feet.y);setLook([place.look[0],place.look[2],-place.look[1]]);
   if(name==='porch'){mechanisms.setTarget('foyer',true);syncMovingParts();}
-  $('ladder').textContent='Ladder';toast(name==='porch'?'Walk through the entrance into the foyer.':seated?'Settle in. Choose a place to stand up.':name==='arrival'?'Follow the path to the porch. Use Doors & TV to open the entrance.':'Drag to look. Select a book on the shelf.');review.event(name);return true;
+  stoodAt=null;syncSeat();$('ladder').textContent='Ladder';toast(name==='porch'?'Walk through the entrance into the foyer.':seated?'Use Stand up or a movement key to leave the chair.':name==='arrival'?'Follow the path to the porch. Use Explore to open the entrance.':'Drag to look. Select a book on the shelf.');review.event(name);return true;
 }
+function parkLadder(){
+  if(getLadderY()===LADDER.initialY)return;
+  setLadderY(LADDER.initialY);mechanisms.setLadderY(getLadderY());refreshMechanisms();
+}
+function syncSeat(){
+  $('seat').textContent=seated?'Stand up':'Sit by fire';
+  $('seat').setAttribute('aria-pressed',String(seated));
+}
+function leaveSeat(){
+  if(!seated)return;
+  const next=stoodAt||(feet.z>2?{x:2.2,y:1.05,z:3.2}:feet.y>5?{x:6.38,y:6.74,z:0}:{x:1.83,y:3.3,z:0});
+  if(!validStandpoint(next)){enterPlace(next.z>2?'gallery':'fireside');return;}
+  seated=false;feet=next;camera.position.set(feet.x,feet.z+EYE,-feet.y);
+  stoodAt=null;syncSeat();hoverDirty=true;toast('Back on your feet.',1250);
+}
+function toggleSeat(){
+  if(!ready)return;
+  if(seated){leaveSeat();return;}
+  const back=feet.z===0&&Math.hypot(feet.x-2.59,feet.y-2.49)<2.45?{...feet}:null;
+  enterPlace('chair');stoodAt=back;
+}
+function facePoint(x,y,height,dt){
+  const dx=feet.x-x,dy=y-feet.y;
+  const turn=Math.atan2(dx,dy)-yaw;
+  const t=1-Math.exp(-5.2*dt);
+  yaw+=Math.atan2(Math.sin(turn),Math.cos(turn))*t;
+  pitch+=(Math.atan2(height-camera.position.y,Math.hypot(dx,dy))-pitch)*t;
+  updateLook();
+}
+function startRoute(){
+  const [x,y]=places.fireside.position;
+  trail=walkRoute(feet,{x,y,z:0});
+  if(!trail){toast('Step clear of the furniture, then choose Fireside.');return;}
+  toast('Walking to the fire · Drag or move to take over',2400);
+  review.event('approach');
+}
+function approachFire(){
+  if(!ready){destination='fireside';$('loading-fire').lastChild.textContent='Starting at the fire…';return;}
+  closeBook();releaseMouse();
+  if(reduced){enterPlace('fireside');return;}
+  if(ladderMode)toggleLadder();
+  if(seated)leaveSeat();
+  if(getLadderY()<6.25)parkLadder();
+  if(feet.y< -2.62&&mechanisms.current.foyer<1){
+    mechanisms.setTarget('foyer',true);syncMovingParts();
+    trail='entry';toast('Opening the entrance door…');return;
+  }
+  startRoute();
+}
+function followTrail(dt){
+  if(trail==='entry'){
+    if(mechanisms.current.foyer===1)startRoute();
+    return;
+  }
+  const p=trail[0],dx=p.x-feet.x,dy=p.y-feet.y,dist=Math.hypot(dx,dy);
+  const stair=feet.z>.04||p.z>.04;
+  const speed=stair?1.14:feet.y< -3?2.12:1.55;
+  const step=Math.min(dist,dt*(trail.length===1?Math.min(speed,.44+dist*2):speed));
+  if(dist>0){
+    const n=Math.max(1,Math.ceil(step/.018));
+    const a=feet;
+    for(let i=1;i<=n;i++){
+      const x=a.x+dx*step/dist*i/n,y=a.y+dy*step/dist*i/n,z=floorAt(x,y,feet.z);
+      if(z===null||Math.abs(z-feet.z)>.22){trail=null;toast('Walk clear of the obstruction to continue.');return;}
+      feet={x,y,z};
+    }
+    camera.position.x=feet.x;camera.position.z=-feet.y;
+    camera.position.y=THREE.MathUtils.damp(camera.position.y,EYE+feet.z,10,dt);
+  }
+  // Follow the stairs and door openings with a little look-ahead. On the
+  // final approach, keep the fireplace in view while rounding the wing chair.
+  if(!stair&&feet.y>=1.22&&feet.x<=5.18)facePoint(.22,4.275,.64,dt);
+  else{
+    let a=feet,budget=stair?.83:1.75;
+    for(const node of trail){
+      const l=Math.hypot(a.x-node.x,a.y-node.y);
+      if(l>budget){a={x:a.x+(node.x-a.x)*budget/l,y:a.y+(node.y-a.y)*budget/l,z:a.z+(node.z-a.z)*budget/l};break;}
+      budget-=l;a=node;
+    }
+    facePoint(a.x,a.y,a.z+(stair?1.25:1.38),dt);
+  }
+  if(step>=dist-.00001){
+    trail.shift();
+    if(!trail.length){trail=null;facePoint(.22,4.275,.64,1);toast('Sit by fire for the view from the reading chair.');review.event('fireside');}
+  }
+}
+function quiet(){
+  const hidden=document.body.classList.toggle('quiet');
+  $('quiet').setAttribute('aria-pressed',String(hidden));
+  $('quiet').title=hidden?'Show controls (H)':'Hide controls (H)';
+  $('quiet').setAttribute('aria-label',$('quiet').title);
+}
+function lightButton(){
+  $('light').textContent=hour?'Afternoon':'Dusk';
+  $('light').setAttribute('aria-pressed',String(!!hour));
+}
+$('light').onclick=()=>{hour=1-hour;lightButton();};
+$('to-fire').onclick=approachFire;$('loading-fire').onclick=approachFire;
+$('seat').onclick=toggleSeat;$('quiet').onclick=quiet;
 function openSearch(){releaseMouse();if(!$('search-dialog').open)$('search-dialog').showModal();renderResults();$('query').focus();}
 function filteredBooks(query=$('query').value,shelf=activeShelf){const q=query.trim().toLocaleLowerCase();return catalog.filter(b=>(shelf==='all'||b.shelf===shelf)&&(!q||`${b.title} ${b.author} ${curation.sectionLabels?.[layout.find(s=>s.bookId===b.id)?.section]||''}`.toLocaleLowerCase().includes(q)));}
 function textElement(tag,content,className){const e=document.createElement(tag);e.textContent=content;if(className)e.className=className;return e;}
@@ -80,24 +179,26 @@ function selectBook(id){
   const readwise=$('readwise-link'),linked=currentReads.links?.[b.id];readwise.hidden=!linked;if(linked)readwise.href=linked.highlightsUrl;else readwise.removeAttribute('href');
   $('go-to-book').textContent=slot?.access==='desk'?'Take me to the desk':'Take me to its shelf';
   $('go-to-book').disabled=!ready;$('inspection-tip').textContent=ready?'Drag the book to turn it. Close to put it back.':'The collection is available here while the room loads.';
-  if(ready){inspection=createInspection(b,slot);camera.add(inspection.group);bookSpin=0;$('turn-book').textContent='Show back';positionInspection();books.select(books.items.findIndex(s=>s.bookId===b.id));}
+  if(ready){$('hint').textContent='';inspection=createInspection(b,slot);bookScene.add(inspection.group);inspection.group.rotation.y=innerWidth>700 ? .64 : .38;$('turn-book').textContent='Show back';positionInspection();books.hold(books.items.findIndex(s=>s.bookId===b.id));}
   if(!$('book-dialog').open)$('book-dialog').show();document.body.classList.add('inspecting');$('book-view-controls').hidden=!ready;$('put-back').focus();return {id:b.id,title:b.title,author:b.author,shelf:b.shelf};
 }
 function positionInspection(){
-  if(!inspection)return;const mobile=innerWidth<700,expanded=document.body.classList.contains('book-enlarged');
-  inspection.group.position.set(expanded||mobile?0:-.27,expanded?0:mobile?.22:0,-1.35);
-  const visibleHeight=2*1.35*Math.tan(THREE.MathUtils.degToRad(camera.fov/2));
-  let scale=mobile?.9:1.32;
-  if(expanded){
-    const {width,height,depth}=inspection.dimensions,extent=new THREE.Vector3();
-    for(const x of [-1,1])for(const y of [-1,1])for(const z of [-1,1]){const p=new THREE.Vector3(x*width/2,y*height/2,z*depth/2).applyEuler(inspection.group.rotation);extent.max(new THREE.Vector3(Math.abs(p.x),Math.abs(p.y),Math.abs(p.z)));}
-    const top=mobile?136:80,bottom=mobile?24:84,availableHeight=Math.max(120,innerHeight-top-bottom);
-    const nominal=Math.min(availableHeight/innerHeight*visibleHeight/(2*extent.y),(innerWidth-36)/innerWidth*visibleHeight*camera.aspect/(2*extent.x));
-    // The near board is closer than the group's center. Include that depth
-    // when fitting the book, so wide/thick backs clear the header and controls.
-    scale=nominal/(1+nominal*extent.z/1.35);
-    inspection.group.position.y=(bottom-top)/2/innerHeight*visibleHeight;
+  if(!inspection)return;const mobile=innerWidth<=700,expanded=document.body.classList.contains('book-enlarged');
+  const H=innerHeight,W=innerWidth;
+  const {width,height,depth}=inspection.dimensions,extent=new THREE.Vector3();
+  for(const x of [-1,1])for(const y of [-1,1])for(const z of [-1,1]){
+    const v=new THREE.Vector3(x*width/2,y*height/2,z*depth/2).applyEuler(inspection.group.rotation);
+    extent.max(new THREE.Vector3(Math.abs(v.x),Math.abs(v.y),Math.abs(v.z)));
   }
+  // Screen-space margins are shared with the details sheet and its controls.
+  const top=mobile?133:83,bottom=expanded?(mobile?23:90):(mobile?H*.42+26:92);
+  const right=expanded||mobile?18:408,left=18;
+  const visibleHeight=2*1.35*Math.tan(THREE.MathUtils.degToRad(bookCamera.fov/2));
+  const unit=visibleHeight/H;
+  const scaleLimit=Math.min(Math.max(70,H-top-bottom)*unit/(2*extent.y),Math.max(90,W-left-right)*unit/(2*extent.x));
+  const scale=Math.min(expanded?2.1:(mobile?.92:1.34),scaleLimit/(1+scaleLimit*extent.z/1.35));
+  inspection.group.position.set((left-right)*unit/2,(bottom-top)*unit/2,-1.35);
+  bookCamera.aspect=W/H;bookCamera.updateProjectionMatrix();
   inspection.group.scale.setScalar(scale);
 }
 function validLadderPose(point){
@@ -105,24 +206,25 @@ function validLadderPose(point){
   const expected=ladderView(point.y,point.z+EYE);
   return Math.abs(point.x-expected.x)<.0001;
 }
-function safeLadderStage(y){
-  const stage={x:1.98,y:ladderView(y).y,z:0};
-  return validStandpoint(stage)&&ladderClear(getLadderY(),stage.y,stage)?stage:null;
-}
 function boardLadder(destination,stage){
   // Named shelf navigation is instantaneous. Leave the ladder's travel lane
   // before relocating it, then board only after its new transform is applied.
   feet=stage;camera.position.set(stage.x,EYE,-stage.y);
-  setLadderY(stage.y);mechanisms.setLadderY(getLadderY());refreshMechanisms();renderer.shadowMap.needsUpdate=true;
-  feet=destination;ladderMode=true;seated=false;
+  setLadderY(destination.y);mechanisms.setLadderY(getLadderY());refreshMechanisms();
+  feet=destination;ladderMode=true;seated=false;syncSeat();
 }
 function closeBook(restore=true){
-  if(selected===null)return;inspection?.dispose();inspection=null;selected=null;if(lightingRig)lightingRig.inspection.visible=previousFinish;books?.select(null);$('book-dialog').close();document.body.classList.remove('inspecting','book-enlarged');$('book-view-controls').hidden=true;$('zoom-book').textContent='Enlarge book';
+  if(selected===null)return;inspection?.dispose();inspection=null;selected=null;if(lightingRig)lightingRig.inspection.visible=false;books?.hold(null);$('book-dialog').close();document.body.classList.remove('inspecting','book-enlarged');$('book-view-controls').hidden=true;$('zoom-book').textContent='Enlarge book';
   if(restore&&returnView&&camera){if(returnView.seated||(returnView.ladderMode?validLadderPose(returnView.feet):validStandpoint(returnView.feet))){camera.position.copy(returnView.position);yaw=returnView.yaw;pitch=returnView.pitch;feet={...returnView.feet};seated=returnView.seated;ladderMode=returnView.ladderMode;updateLook();}else{feet={x:4.8,y:2.4,z:0};seated=false;ladderMode=false;camera.position.set(4.8,EYE,-2.4);setLook([3.8,2.5,-6.2]);}}returnView=null;canvas.focus({preventScroll:true});
 }
 function goToBook(){
   if(!ready||selected===null)return false;
   const index=books.items.findIndex(s=>s.bookId===selected),slot=layout.find(s=>s.bookId===selected);if(!slot)return false;
+  if(slot.wall==='West'&&slot.access==='ground'&&Math.abs(getLadderY()+slot.p[2])<.72){
+    // Park away from the target book before choosing a safe viewing point.
+    const y=-slot.p[2]>6.77?5.63:LADDER.initialY;
+    setLadderY(y);mechanisms.setLadderY(y);refreshMechanisms();
+  }
   let view=shelfView(slot),target=new THREE.Vector3().fromArray(slot.p);
   if(movingBooks.movingIds.has(slot.bookId)){
     target=movingBooks.worldCenter(index,new THREE.Vector3());
@@ -136,20 +238,20 @@ function goToBook(){
     const safe=alternatives.find(validStandpoint);
     if(!safe){toast('This shelf approach is blocked. Try another viewpoint.');return false;}view.feet=safe;
   }
-  const stage=view.ladder?safeLadderStage(view.feet.y):null;
+  const stage=view.ladder?ladderStage(view.feet.y):null;
   if(view.ladder&&!stage){toast('The ladder approach is blocked. Choose another shelf.');return false;}
-  closeBook(false);releaseMouse();seated=false;ladderMode=view.ladder;feet=view.feet;
+  closeBook(false);releaseMouse();camera.fov=60;camera.updateProjectionMatrix();seated=false;ladderMode=view.ladder;feet=view.feet;
   if(ladderMode)boardLadder(view.feet,stage);
   camera.position.set(feet.x,feet.z+EYE,-feet.y);setLook(target.toArray());
-  $('ladder').textContent=ladderMode?'Climb down':'Ladder';toast(ladderMode?'At the upper shelves · Choose Climb down to return.':slot.access==='desk'?'Your current read is on the desk. Select it to pick it up.':'Your book is here. Select its spine to pick it up.');review.event('book-shelf');return true;
+  syncSeat();$('ladder').textContent=ladderMode?'Climb down':'Ladder';toast(ladderMode?'At the upper shelves · Choose Climb down to return.':slot.access==='desk'?'Your current read is on the desk. Select it to pick it up.':'Your book is here. Select its spine to pick it up.');review.event('book-shelf');return true;
 }
 function toggleLadder(){
   if(!ready)return;closeBook(false);releaseMouse();
-  if(ladderMode){const next={x:1.98,y:getLadderY(),z:0};if(!validStandpoint(next)){toast('The ladder landing is blocked.');return;}ladderMode=false;seated=false;feet=next;camera.position.set(feet.x,EYE,-feet.y);setLook([.25,2.3,-feet.y]);$('ladder').textContent='Ladder';toast('Back on the library floor.');}
-  else{const stage=safeLadderStage(feet.y);if(!stage){toast('The ladder approach is blocked.');return;}boardLadder(ladderView(stage.y),stage);camera.position.set(feet.x,feet.z+EYE,-feet.y);setLook([.22,4.8,-feet.y]);$('ladder').textContent='Climb down';toast('On the library ladder · Select a book, or climb down.');}
+  if(ladderMode){const next=ladderStage(getLadderY());if(!next){toast('The ladder landing is blocked.');return;}ladderMode=false;seated=false;feet=next;camera.position.set(feet.x,EYE,-feet.y);setLook([.25,2.3,-feet.y]);$('ladder').textContent='Ladder';toast('Back on the library floor.');}
+  else{const y=feet.y>2.84&&feet.y<5.65?(feet.y>4.27?5.93:2.47):feet.y;const stage=ladderStage(y);if(!stage){toast('The ladder approach is blocked.');return;}boardLadder(ladderView(y),stage);camera.position.set(feet.x,feet.z+EYE,-feet.y);setLook([.22,4.8,-feet.y]);$('ladder').textContent='Climb down';toast('On the library ladder · Select a book, or climb down.');}
 }
 function syncMovingParts(){
-  if(!mechanisms)return;movingBooks?.update();refreshMechanisms();hoverDirty=true;if(renderer)renderer.shadowMap.needsUpdate=true;
+  if(!mechanisms)return;movingBooks?.update();refreshMechanisms();hoverDirty=true;
   for(const [id,key,label] of [['foyer-door','foyer','entrance door'],['television','television','television']]){
     const open=mechanisms.target[key]===1;$(id).textContent=(key==='television'?(open?'Conceal ':'Reveal '):(open?'Close ':'Open '))+label;$(id).setAttribute('aria-pressed',String(open));
   }
@@ -164,7 +266,7 @@ function registerAgentTools(){
   const tools=[
     {name:'search_library_books',description:'Search Max’s current library catalog by title or author and Goodreads shelf.',inputSchema:{type:'object',properties:{query:{type:'string'},shelf:{type:'string',enum:['all','read','to-read','currently-reading']}},additionalProperties:false},annotations:{readOnlyHint:true,untrustedContentHint:true},execute(input){if(!input||typeof input!=='object'||(input.query!==undefined&&typeof input.query!=='string')||(input.shelf!==undefined&&!['all','read','to-read','currently-reading'].includes(input.shelf)))throw new Error('Invalid search.');const matches=filteredBooks(input.query||'',input.shelf||'all');return {total:matches.length,books:matches.slice(0,100).map(b=>({id:b.id,title:b.title,author:b.author,shelf:b.shelf}))};}},
     {name:'inspect_library_book',description:'Open a book from the catalog in the visible book inspection panel.',inputSchema:{type:'object',properties:{bookId:{type:'string'}},required:['bookId'],additionalProperties:false},annotations:{readOnlyHint:false,untrustedContentHint:true},execute(input){if(typeof input?.bookId!=='string')throw new Error('A Goodreads book ID is required.');return selectBook(input.bookId);}},
-    {name:'navigate_library_room',description:'Move the visible camera to a named place in the room.',inputSchema:{type:'object',properties:{place:{type:'string',enum:Object.keys(places)}},required:['place'],additionalProperties:false},annotations:{readOnlyHint:false,untrustedContentHint:false},execute(input){if(!Object.hasOwn(places,input?.place)||!ready)throw new Error('Place unavailable.');enterPlace(input.place);return {place:input.place};}},
+    {name:'navigate_library_room',description:'Move the visible camera to a named place in the room.',inputSchema:{type:'object',properties:{place:{type:'string',enum:Object.keys(places)}},required:['place'],additionalProperties:false},annotations:{readOnlyHint:false,untrustedContentHint:false},execute(input){if(!Object.hasOwn(places,input?.place)||!ready||!enterPlace(input.place))throw new Error('Place unavailable.');return {place:input.place};}},
   ];for(const tool of tools){try{Promise.resolve(context.registerTool(tool,{signal:lifecycle.signal})).catch(()=>{});}catch{}}
 }
 
@@ -172,14 +274,14 @@ $('foyer-door').onclick=()=>toggleMechanism('foyer');$('television').onclick=()=
 $('find').onclick=openSearch;$('loading-search').onclick=openSearch;$('query').addEventListener('input',renderResults);
 document.querySelectorAll('[data-shelf]').forEach(b=>b.onclick=()=>{activeShelf=b.dataset.shelf;document.querySelectorAll('[data-shelf]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));renderResults();});
 document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>$(b.dataset.close).close());
-document.querySelectorAll('[data-place]').forEach(b=>b.onclick=()=>enterPlace(b.dataset.place));
+document.querySelectorAll('[data-place]').forEach(b=>b.onclick=()=>{document.querySelector('.room-actions').open=false;enterPlace(b.dataset.place);});
 $('help').onclick=()=>{releaseMouse();$('help-dialog').showModal();};$('put-back').onclick=()=>closeBook();$('go-to-book').onclick=goToBook;$('ladder').onclick=toggleLadder;
 $('zoom-book').onclick=()=>{const expanded=document.body.classList.toggle('book-enlarged');$('zoom-book').textContent=expanded?'Return to details':'Enlarge book';positionInspection();};
 $('close-book-view').onclick=()=>closeBook();
 $('turn-book').onclick=()=>{if(!inspection)return;const back=Math.cos(inspection.group.rotation.y)>=0;inspection.group.rotation.set(-.035,back?Math.PI:0,0);$('turn-book').textContent=back?'Show front':'Show back';positionInspection();};
 $('walk').onclick=async()=>{if(!ready)return;if(selected!==null)closeBook();canvas.focus();try{await canvas.requestPointerLock();}catch{toast('Mouse lock is unavailable. Drag to look and use WASD to walk.');}};
 document.addEventListener('pointerlockchange',()=>{hoverDirty=true;const locked=document.pointerLockElement===canvas;$('crosshair').hidden=!locked;$('walk').textContent=locked?'Esc to release mouse':'Walk with mouse';});
-window.addEventListener('keydown',e=>{const isInput=/INPUT|TEXTAREA|SELECT/.test(e.target.tagName);if(e.key==='Escape'){closeBook();keys.clear();pendingKeyTaps.clear();return;}if(isInput)return;if(e.key==='/'){e.preventDefault();openSearch();return;}if($('search-dialog').open||$('help-dialog').open)return;const key=e.key.toLowerCase();if(['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright'].includes(key)){e.preventDefault();if(!keys.has(key))pendingKeyTaps.add(key);keys.add(key);}});
+window.addEventListener('keydown',e=>{const isInput=/INPUT|TEXTAREA|SELECT/.test(e.target.tagName);if(e.key==='Escape'){trail=null;closeBook();document.querySelector('.room-actions').open=false;keys.clear();pendingKeyTaps.clear();return;}if(isInput)return;if(e.key==='/'){e.preventDefault();openSearch();return;}if($('search-dialog').open||$('help-dialog').open)return;const key=e.key.toLowerCase();if(!e.repeat&&key==='h'&&selected===null){quiet();return;}if(['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright'].includes(key)){e.preventDefault();trail=null;if(selected!==null)return;if(seated)leaveSeat();if(!keys.has(key))pendingKeyTaps.add(key);keys.add(key);}});
 window.addEventListener('keyup',e=>{
   const key=e.key.toLowerCase();
   // A quick tap can start and finish between two rendered frames.
@@ -192,13 +294,13 @@ window.addEventListener('keyup',e=>{
   keys.delete(key);
 });window.addEventListener('blur',()=>{keys.clear();pendingKeyTaps.clear();drag=null;});
 document.addEventListener('visibilitychange',()=>{keys.clear();pendingKeyTaps.clear();lastTime=0;});
-document.querySelectorAll('[data-move]').forEach(b=>{const key={forward:'w',left:'a',back:'s',right:'d'}[b.dataset.move];b.addEventListener('pointerdown',e=>{e.preventDefault();b.setPointerCapture(e.pointerId);keys.add(key);});for(const event of ['pointerup','pointercancel','lostpointercapture'])b.addEventListener(event,()=>keys.delete(key));});
-canvas.addEventListener('pointerdown',e=>{if(!ready)return;canvas.focus();drag={x:e.clientX,y:e.clientY,lastX:e.clientX,lastY:e.clientY,moved:0,id:e.pointerId};canvas.setPointerCapture(e.pointerId);});
+document.querySelectorAll('[data-move]').forEach(b=>{const key={forward:'w',left:'a',back:'s',right:'d'}[b.dataset.move];b.addEventListener('pointerdown',e=>{e.preventDefault();trail=null;if(seated)leaveSeat();b.setPointerCapture(e.pointerId);keys.add(key);});for(const event of ['pointerup','pointercancel','lostpointercapture'])b.addEventListener(event,()=>keys.delete(key));});
+canvas.addEventListener('pointerdown',e=>{if(!ready)return;trail=null;canvas.focus();drag={x:e.clientX,y:e.clientY,lastX:e.clientX,lastY:e.clientY,moved:0,id:e.pointerId};canvas.setPointerCapture(e.pointerId);});
 canvas.addEventListener('pointermove',e=>{if(!ready)return;hoverDirty=true;pointer.set(e.clientX/innerWidth*2-1,-e.clientY/innerHeight*2+1);
   const locked=document.pointerLockElement===canvas;if(!drag&&!locked)return;
   const dx=locked?e.movementX:e.clientX-drag.lastX,dy=locked?e.movementY:e.clientY-drag.lastY;
   if(drag){drag.lastX=e.clientX;drag.lastY=e.clientY;drag.moved+=Math.abs(dx)+Math.abs(dy);}
-  if(inspection){inspection.group.rotation.y+=dx*.008;inspection.group.rotation.x=THREE.MathUtils.clamp(inspection.group.rotation.x+dy*.008,-1.35,1.35);if(document.body.classList.contains('book-enlarged'))positionInspection();}
+  if(inspection){inspection.group.rotation.y+=dx*.008;inspection.group.rotation.x=THREE.MathUtils.clamp(inspection.group.rotation.x+dy*.008,-1.35,1.35);positionInspection();}
   else{const direction=locked?-1:1;yaw+=dx*.003*direction;pitch+=dy*.003*direction;updateLook();}
 });
 canvas.addEventListener('pointerup',e=>{if(!ready)return;if(drag&&drag.moved<8&&selected===null){pointer.set(e.clientX/innerWidth*2-1,-e.clientY/innerHeight*2+1);const index=pickBook();if(index!==null)selectBook(books.items[index].bookId);}drag=null;});
@@ -212,46 +314,72 @@ async function initialize(){
   try{
     const enrichmentLoad=loadJSON('./data/book-enrichment.json').catch(error=>{console.warn('Book descriptions and additional covers could not load; the original collection remains available.',error);return {};});
     const [data,locations,sections,reading,enrichment]=await Promise.all([loadJSON('./data/books.json'),loadJSON('./data/layout-v25.json'),loadJSON('./data/curation-v15.json'),loadJSON('./data/current-reads.json'),enrichmentLoad]);catalog=data.books.map(b=>({...b,description:enrichment.descriptions?.[b.id],...(enrichment.covers?.[b.id]?.reviewStatus==='reviewed'?{cover:enrichment.covers[b.id].path}: {}),...(enrichment.normalizedCovers?.[b.id]?{cover:enrichment.normalizedCovers[b.id].path}:{})}));layout=locations.books;curation=sections;currentReads=reading;const ids=new Set(catalog.map(b=>b.id));if(ids.size!==967||layout.length!==967||new Set(layout.map(s=>s.bookId)).size!==967||layout.some(s=>!ids.has(s.bookId)))throw new Error('Catalog and shelf assignment mismatch');
-    $('collection-count').textContent=`${catalog.length.toLocaleString()} books · A woodland sanctuary`;$('loading-search').hidden=false;renderResults();registerAgentTools();
+    $('collection-count').textContent=`${catalog.length.toLocaleString()} books · A woodland sanctuary`;$('loading-search').hidden=false;registerAgentTools();
   }catch(error){$('load-status').textContent='The collection could not load. Please refresh to try again.';console.error(error);return;}
   try{
     const [manifest,nativeMotion,instances,release]=await Promise.all([loadJSON(ROOM_BASE+'movement-manifest.json'),loadJSON(ROOM_BASE+'native-motion-samples.json'),loadJSON(ROOM_BASE+'catalog-instance-transforms-v15.json'),loadJSON('./data/release-v20.json')]);
     if(manifest.sourceSha256!==nativeMotion.sourceSha256||manifest.sourceSha256!==instances.sourceSha256||manifest.sourceSha256!==release.roomSourceSha256||instances.books.length!==967||manifest.associatedDoorBookIds.length!==93)throw new Error('The room asset bundle is inconsistent');
-    renderer=new THREE.WebGLRenderer({canvas,antialias:true,powerPreference:'high-performance'});sizeRenderer();renderer.shadowMap.enabled=true;renderer.shadowMap.autoUpdate=false;renderer.shadowMap.needsUpdate=true;renderer.shadowMap.type=previousFinish?THREE.PCFSoftShadowMap:THREE.PCFShadowMap;renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.22;
-    // Refraction is visible only through the small Endurance bottle. Keep the
-    // main view at its display resolution and all source textures intact.
-    renderer.transmissionResolutionScale=.5;
+    renderer=new THREE.WebGLRenderer({canvas,antialias:true,powerPreference:'high-performance'});sizeRenderer();
+    renderer.outputColorSpace=THREE.SRGBColorSpace;
+    renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.12;
     scene=new THREE.Scene();scene.background=new THREE.Color(0x8e9a91);scene.fog=new THREE.FogExp2(0x8e9a91,.014);
-    camera=new THREE.PerspectiveCamera(64,innerWidth/innerHeight,.045,130);scene.add(camera);
-    lightingRig=createLighting(scene,camera,renderer,previousFinish);
-    $('load-status').textContent='Bringing in the shelves and old leather…';
-    const gltf=await new GLTFLoader().loadAsync(CURRENT_ROOM_ASSET,e=>{if(e.total)$('load-progress').value=10+e.loaded/e.total*80;});
-    room=gltf.scene;room.traverse(o=>{if(!o.isMesh)return;o.receiveShadow=true;o.castShadow=true;const materials=Array.isArray(o.material)?o.material:[o.material];for(const m of materials){
-      applySnowMaterial(m);
-      for(const key of ['map','roughnessMap','metalnessMap','normalMap'])if(m[key])m[key].anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());
-      if(prepareBottleGlass(m)){o.castShadow=false;continue;}
-      if(m.transmission>0||m.name.includes('Glass')){o.castShadow=false;m.depthWrite=false;if(/clear (panes?|window)/i.test(m.name)){m.transmission=0;m.transparent=true;m.opacity=previousFinish?.065:.09;m.roughness=previousFinish?.03:.06;}else if(m.transmission){m.transmission=.7;m.roughness=.06;}}
-    }});scene.add(room);ladder=room.getObjectByName('WEB_MOVABLE_LADDER');hearthFire=createHearthFire(scene,room,{reducedMotion:reduced});
-    mechanisms=createMechanisms(room,manifest,nativeMotion,reduced);books=createBooks(scene,catalog,layout);await books.artwork.ready;movingBooks=attachMovingBooks(books,manifest,mechanisms);$('load-status').textContent='Snow is settling among the trees…';weather=await createWoodland(scene,release,ROOM_BASE);configureNavigation(mechanisms,weather.surfaces);syncMovingParts();try{lightingRig.prepareReflections();}catch(error){console.warn('Room reflections unavailable; direct lighting remains active.',error);}ready=true;enterPlace('entrance');
-    if(materialReview){camera.fov=THREE.MathUtils.radToDeg(2*Math.atan((36/32/2)/camera.aspect));camera.updateProjectionMatrix();camera.position.set(4.10,1.42,-4.65);feet={x:4.10,y:4.65,z:0};setLook([6.40,.68,-6.88]);toast(previousFinish?'Previous finish · Same reading-corner viewpoint':'Reading corner · Material and light study');}
-    renderer.shadowMap.needsUpdate=true;review.ready(renderer,()=>({feet:{...feet},camera:camera.position.toArray(),seated,ladderMode,ladderY:getLadderY(),mechanisms:{...mechanisms.current}}));
+    camera=new THREE.PerspectiveCamera(64,innerWidth/innerHeight,.022,130);scene.add(camera);
+    // Clear only depth before drawing the book in hand. A nearby shelf,
+    // mantel or railing must never pass between the viewer and the cover.
+    bookScene=new THREE.Scene();bookCamera=new THREE.PerspectiveCamera(64,innerWidth/innerHeight,.05,6);
+    lightingRig=createLighting(scene,bookScene);
+    $('load-status').textContent='Laying the fire and lighting the lamps…';
+    $('load-progress').value=10;
+    const outdoors=createWoodland(scene,release,ROOM_BASE);
+    const interior=readInterior().then(meta=>loadInterior(meta,manifest,lightingRig,p=>{$('load-progress').value=12+64*p;}));
+    books=createBooks(scene,catalog,layout);
+    const [inside,landscape]=await Promise.all([interior,outdoors,books.artwork.ready]);
+    room=inside;weather=landscape;scene.add(room);
+    $('load-status').textContent='Settling the books on their shelves…';$('load-progress').value=92;
+    hearthFire=createHearthFire(scene,room,{reducedMotion:reduced});hearthFire.light.castShadow=false;
+    mechanisms=createMechanisms(room,manifest,nativeMotion,reduced);
+    movingBooks=attachMovingBooks(books,manifest,mechanisms);
+    configureNavigation(mechanisms,weather.surfaces);syncMovingParts();
+    lightButton();lightingRig.setDusk(hour);hearthFire.setDusk(hour);
+    const openBook=selected;ready=true;
+    if(!enterPlace(destination))enterPlace('entrance');
+    review.ready(renderer,()=>({feet:{...feet},camera:camera.position.toArray(),seated,ladderMode,ladderY:getLadderY(),mechanisms:{...mechanisms.current}}));
     $('load-progress').value=100;$('loading').hidden=true;
-    if(selected!==null)selectBook(selected);requestAnimationFrame(frame);
-  }catch(error){console.error(error);$('load-status').textContent='The 3D room could not open on this device. You can still browse every book.';$('loading-search').hidden=false;$('find').style.zIndex='10';}
+    if(openBook!==null)selectBook(openBook);requestAnimationFrame(frame);
+  }catch(error){console.error(error);$('loading-fire').hidden=true;$('load-status').textContent='The 3D room could not open on this device. You can still browse every book.';$('loading-search').hidden=false;$('find').style.zIndex='10';}
 }
 function frame(now){
-  if(!ready)return;const dt=lastTime?Math.min((now-lastTime)/1000,.05):0;lastTime=now;time+=dt;
+  if(!ready)return;const dt=lastTime?Math.min((now-lastTime)/1000,.104):0;lastTime=now;time+=dt;
   if(!document.hidden){
     if(mechanisms.update(dt,key=>mechanismClear(key,feet)))syncMovingParts();
+    if(trail&&canWalk())followTrail(dt);
+    if(lightingRig.dusk.value!==hour){
+      const t=reduced?hour:THREE.MathUtils.damp(lightingRig.dusk.value,hour,3,dt);
+      lightingRig.setDusk(Math.abs(t-hour)<.003?hour:t);hearthFire.setDusk(lightingRig.dusk.value);
+    }
     if(canWalk()){let f=(keys.has('w')||keys.has('arrowup')?1:0)-(keys.has('s')||keys.has('arrowdown')?1:0),s=(keys.has('d')||keys.has('arrowright')?1:0)-(keys.has('a')||keys.has('arrowleft')?1:0);
       if(dt>0){walkBy(f,s,dt);pendingKeyTaps.clear();}
     }
     if(!reduced)weather.update(dt,time);
-    hearthFire.update(time);
-    if(selected===null&&hoverDirty&&now-lastHover>130&&!drag){lastHover=now;hoverDirty=false;const index=pickBook();if(index!==hovered){hovered=index;canvas.style.cursor=index===null?'grab':'pointer';if(index!==null)toast(`${books.items[index].book.title} · Select to pick up`,600);}}
-    if(now>hintUntil)$('hint').textContent='';renderer.render(scene,camera);review.frame(now);
+    hearthFire.update(time);lightingRig.pulse.value=hearthFire.flicker.value;
+    if(!trail&&!keys.size&&selected===null&&hoverDirty&&now-lastHover>130&&!drag){lastHover=now;hoverDirty=false;const index=pickBook();if(index!==hovered){hovered=index;canvas.style.cursor=index===null?'grab':'pointer';if(index!==null)toast(`${books.items[index].book.title} · Select to pick up`,600);}}
+    if(now>hintUntil)$('hint').textContent='';renderer.render(scene,camera);
+    if(inspection){
+      renderer.autoClear=false;renderer.clearDepth();renderer.render(bookScene,bookCamera);renderer.autoClear=true;
+    }
+    review.frame(now);
   }requestAnimationFrame(frame);
 }
-window.addEventListener('resize',()=>{if(!renderer||!camera)return;hoverDirty=true;camera.aspect=innerWidth/innerHeight;if(materialReview)camera.fov=THREE.MathUtils.radToDeg(2*Math.atan((36/32/2)/camera.aspect));camera.updateProjectionMatrix();sizeRenderer();positionInspection();});
-canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();ready=false;releaseMouse();$('loading').hidden=false;$('load-status').textContent='The room paused. Refresh to reopen it, or browse the books below.';$('loading-search').hidden=false;});
+window.addEventListener('resize',()=>{if(!renderer||!camera)return;hoverDirty=true;camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();sizeRenderer();positionInspection();});
+canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();ready=false;releaseMouse();$('loading-fire').hidden=true;$('loading').hidden=false;$('load-status').textContent='The room paused. Refresh to reopen it, or browse the books below.';$('loading-search').hidden=false;});
 initialize();
+canvas.addEventListener('wheel',event=>{
+  if(!ready||selected!==null)return;
+  event.preventDefault();
+  camera.fov=THREE.MathUtils.clamp(camera.fov+event.deltaY*(event.deltaMode ? .85 : .058),32,78);
+  camera.updateProjectionMatrix();hoverDirty=true;
+},{passive:false});
+document.addEventListener('pointerdown',e=>{
+  const panel=document.querySelector('.room-actions');
+  if(!panel.contains(e.target))panel.open=false;
+});

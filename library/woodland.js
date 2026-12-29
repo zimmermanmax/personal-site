@@ -24,7 +24,7 @@ export async function createWoodland(scene,release,roomBase){
     read(base+'environment-manifest-v15.json'),read(roomBase+'environment-manifest-v15.json'),read(base+'runtime-surfaces-v15.json')
   ]);
   if(surfaces.sourceSha256!==release.landscapeSourceSha256)throw new Error('Landscape source does not match the room release');
-  const gltf=await new GLTFLoader().loadAsync(base+'carriage-landscape-v15.gltf');
+  const gltf=await loadGrove(base);
   const exterior=gltf.scene;
   const waterNodes=new Set(environment.water.batchNodes);
   const preparedMaterials=new WeakSet();
@@ -46,4 +46,47 @@ export async function createWoodland(scene,release,roomBase){
   const waterNormals=new Set();
   for(const name of waterNodes){const o=exterior.getObjectByName(name);if(!o)throw new Error('Water batch missing');for(const material of Array.isArray(o.material)?o.material:[o.material])if(material.normalMap)waterNormals.add(material.normalMap);}
   return {surfaces,exterior,update(dt,time){snowfall.update(dt,time);for(const normal of waterNormals){normal.offset.x=time*.012;normal.offset.y=-time*.018;}}};
+}
+// Rebuild compact outdoor geometry in memory. The native index order and
+// embedded foliage textures stay intact. Position error is below 0.25 mm/axis.
+async function loadGrove(base){
+  const url=base+'carriage-landscape-v15.gltf';
+  if(typeof DecompressionStream==='undefined')return new GLTFLoader().loadAsync(url);
+  const source=await read(url),roles={};
+  for(const mesh of source.meshes)for(const part of mesh.primitives)
+    for(const [type,k] of Object.entries(part.attributes))roles[source.accessors[k].bufferView]=type;
+  const urls=[];
+  try{
+    await Promise.all(source.buffers.map(async (buf,i)=>{
+      const result=await fetch('./assets/walk28/grove-'+i+'.bin');
+      if(!result.ok)throw Error('Missing woodland geometry');
+      const packet=await result.arrayBuffer();
+      const packed=new Uint8Array(packet)[0]===31;
+      const unpacked=packed?await new Response(new Blob([packet]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer():packet;
+      if(unpacked.byteLength!==buf.byteLength)throw Error('Incomplete woodland buffer');
+      const bytes=new Uint8Array(unpacked),data=bytes.slice();
+      for(const a of source.accessors){
+        const view=source.bufferViews[a.bufferView];
+        if(view.buffer!==i)continue;
+        const start=view.byteOffset,n=a.count,width=view.byteLength/n;
+        for(let j=0;j<width;j++)for(let k=0;k<n;k++)data[start+k*width+j]=bytes[start+j*n+k];
+        if(a.type==='SCALAR'){
+          const ix=width===2?new Uint16Array(data.buffer,start,n):new Uint32Array(data.buffer,start,n);
+          for(let k=1;k<n;k++)ix[k]+=ix[k-1];
+        }else{
+          const role=roles[a.bufferView],scale=role==='POSITION'?2048:role==='TEXCOORD_0'?4096:256;
+          const dims=width/4,delta=new Int32Array(data.buffer,start,n*dims),q=new Float32Array(data.buffer,start,n*dims);
+          for(let j=0;j<dims;j++){
+            let v=0;
+            for(let k=j;k<delta.length;k+=dims){v+=delta[k];q[k]=v/scale;}
+          }
+        }
+      }
+      buf.uri=URL.createObjectURL(new Blob([data]));urls.push(buf.uri);
+    }));
+    return await new GLTFLoader().parseAsync(source,'');
+  }catch(error){
+    console.warn('Using original woodland mesh.',error);
+    return new GLTFLoader().loadAsync(url);
+  }finally{for(const uri of urls)URL.revokeObjectURL(uri);}
 }

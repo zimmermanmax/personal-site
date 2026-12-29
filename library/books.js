@@ -1,51 +1,90 @@
 import * as THREE from 'three';
-import {createRoomArtwork} from './book-room-artwork.js';
 import { shelfParts } from './book-shapes.js';
-import {createShelfPaperMaterial,createDetailedInspection} from './book-finish.js';
-const palette=['#374033','#564332','#5f392f','#3e4847','#776548','#3b3742','#555044','#243f3c'];
-function hash(s){let h=0;for(const c of s)h=(Math.imul(h,31)+c.charCodeAt(0))>>>0;return h;}
-function coverColor(book){return book.artwork?.spineColor||book.color||palette[hash(book.id)%palette.length];}
-function inkColor(color){const c=new THREE.Color(color);return c.r*.299+c.g*.587+c.b*.114>.46?'#272921':'#eee3c6';}
-function fitText(ctx,text,width,size,min=8){while(size>min){ctx.font=`${size}px Georgia`;if(ctx.measureText(text).width<=width)break;size--;}return size;}
-export function createBooks(scene,records,layout){
-  const byId=new Map(records.map(b=>[b.id,b])),items=layout.map(s=>({...s,book:byId.get(s.bookId)}));
-  const cube=new THREE.BoxGeometry(1,1,1),bindingMaterial=new THREE.MeshStandardMaterial({roughness:.82});
-  const volumes=new THREE.InstancedMesh(cube,new THREE.MeshBasicMaterial({visible:false}),items.length);
-  const boards=new THREE.InstancedMesh(cube,bindingMaterial,items.length*2);
-  const backs=new THREE.InstancedMesh(cube,bindingMaterial,items.length);
-  const paperGeometry=cube.clone();
-  const pages=new THREE.InstancedMesh(paperGeometry,createShelfPaperMaterial(paperGeometry,items),items.length);
-  const atlas=document.createElement('canvas');atlas.width=2048;atlas.height=4096;const ctx=atlas.getContext('2d');const columns=64,cellW=32,cellH=256;
-  const plane=new THREE.PlaneGeometry(1,1),offsets=new Float32Array(items.length*4),dummy=new THREE.Object3D();
-  const setPart=(mesh,i,part,color)=>{dummy.position.fromArray(part.p);dummy.rotation.set(0,0,0);dummy.scale.fromArray(part.d);dummy.updateMatrix();mesh.setMatrixAt(i,dummy.matrix);if(color)mesh.setColorAt(i,color);};
-  items.forEach((s,i)=>{setPart(volumes,i,s);const parts=shelfParts(s),binding=new THREE.Color(coverColor(s.book));parts.boards.forEach((p,j)=>setPart(boards,i*2+j,p,binding));setPart(backs,i,parts.spine,binding);setPart(pages,i,parts.paper);
-    const x=(i%columns)*cellW,y=Math.floor(i/columns)*cellH,color=coverColor(s.book),ink=s.book.artwork?.spineInk||inkColor(color);
-    ctx.fillStyle=color;ctx.fillRect(x,y,cellW,cellH);ctx.fillStyle='#00000025';ctx.fillRect(x,y,3,cellH);ctx.fillStyle=ink;ctx.globalAlpha=.5;ctx.fillRect(x+5,y+14,22,1);ctx.fillRect(x+5,y+cellH-15,22,1);ctx.globalAlpha=1;
-    ctx.save();ctx.translate(x+cellW/2,y+cellH/2);ctx.rotate(Math.PI/2);ctx.textAlign='center';ctx.textBaseline='middle';fitText(ctx,s.book.title,cellH-45,13,8);ctx.fillText(s.book.title,0,-5,cellH-45);ctx.font='7px sans-serif';ctx.globalAlpha=.8;ctx.fillText(s.book.author,0,8,cellH-48);ctx.restore();
-    offsets.set([x/atlas.width,1-(y+cellH)/atlas.height,cellW/atlas.width,cellH/atlas.height],i*4);
-  });
-  const texture=new THREE.CanvasTexture(atlas);texture.colorSpace=THREE.SRGBColorSpace;texture.anisotropy=4;
-  plane.setAttribute('atlasRect',new THREE.InstancedBufferAttribute(offsets,4));
-  const spineMaterial=new THREE.MeshStandardMaterial({map:texture,roughness:.9});
-  spineMaterial.onBeforeCompile=shader=>{shader.vertexShader='attribute vec4 atlasRect; varying vec4 vAtlasRect;\n'+shader.vertexShader;shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvAtlasRect=atlasRect;');shader.fragmentShader='varying vec4 vAtlasRect;\n'+shader.fragmentShader;shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`#ifdef USE_MAP\nvec4 sampledDiffuseColor=texture2D(map,vAtlasRect.xy+vMapUv*vAtlasRect.zw);\ndiffuseColor*=sampledDiffuseColor;\n#endif`);};
-  spineMaterial.customProgramCacheKey=()=> 'library-spine-atlas-v1';
-  const spines=new THREE.InstancedMesh(plane,spineMaterial,items.length);
-  items.forEach((s,i)=>{dummy.position.fromArray(s.p);if(s.wall==='West'){dummy.position.x+=s.depth/2+.001;dummy.rotation.set(0,Math.PI/2,0);}else{dummy.position.z-=s.depth/2+.001;dummy.rotation.set(0,Math.PI,0);}dummy.scale.set(s.width,s.height,1);dummy.updateMatrix();spines.setMatrixAt(i,dummy.matrix);});
-  // Current reads use the same catalog instances, rotated onto the desk.
-  const deskDeltas=new Map();
-  items.forEach((s,i)=>{
-    if(s.access!=='desk')return;
-    const p=new THREE.Vector3().fromArray(s.p),q=new THREE.Quaternion().fromArray(s.rotationGltf);
-    const delta=new THREE.Matrix4().makeTranslation(...s.p).multiply(new THREE.Matrix4().makeRotationFromQuaternion(q)).multiply(new THREE.Matrix4().makeTranslation(-p.x,-p.y,-p.z));
-    deskDeltas.set(i,delta);
-    for(const [mesh,stride] of [[volumes,1],[spines,1],[boards,2],[backs,1],[pages,1]])for(let j=0;j<stride;j++){
-      const index=i*stride+j,m=new THREE.Matrix4();mesh.getMatrixAt(index,m);mesh.setMatrixAt(index,m.premultiply(delta));mesh.instanceMatrix.needsUpdate=true;
-    }
+import { createShelfPaperMaterial } from './book-finish.js';
+import { shelfItem, createSpines, createFaces, signatures, boardGeometry } from './shelf-press.js';
+import { heldBook, deskPress } from './inspection-press.js';
 
+export function createBooks(scene,records,layout){
+  const byId=new Map(records.map(b=>[b.id,b]));
+  const items=layout.map(s=>shelfItem(s,byId.get(s.bookId))),count=items.length;
+  const cube=new THREE.BoxGeometry(1,1,1),cloth=new THREE.MeshStandardMaterial({roughness:.76});
+  const volumes=new THREE.InstancedMesh(cube,new THREE.MeshBasicMaterial({visible:false}),count);
+  const boards=new THREE.InstancedMesh(boardGeometry(),cloth,count*2);
+  const backs=new THREE.InstancedMesh(cube,cloth,count);
+  const paperGeometry=cube.clone();
+  const pages=new THREE.InstancedMesh(paperGeometry,signatures(createShelfPaperMaterial(paperGeometry,items)),count);
+  const {spines,ready}=createSpines(items);
+  const m=new THREE.Matrix4(),p=new THREE.Vector3(),d=new THREE.Vector3(),rest=new THREE.Quaternion();
+  volumes.name='Catalogue hit volumes';boards.name='Chamfered book boards';backs.name='Spine cores';pages.name='Cut paper and signatures';
+  items.forEach((s,i)=>{
+    const {width:w,height:h,depth,pose,print}=s;
+    const center=new THREE.Vector3().fromArray(s.p),parts=shelfParts(s),color=new THREE.Color(print.color);
+    // Shelf paper is in room axes so its original grain follows the physical
+    // stacking axis. On the desk the whole book rotates about its own center.
+    const rotation=s.access==='desk'?pose:rest;
+    volumes.setMatrixAt(i,m.compose(center,rotation,d.fromArray(s.d)));
+    pages.setMatrixAt(i,m.compose(center,rotation,d.fromArray(parts.paper.d)));
+    const board=Math.min(.0025,w*.08);
+    for(let j=0;j<2;j++){
+      p.set((j-.5)*(w-board),0,0).applyQuaternion(pose).add(center);
+      boards.setMatrixAt(2*i+j,m.compose(p,pose,d.set(board,h,depth)));
+      boards.setColorAt(2*i+j,color);
+    }
+    p.set(0,0,-(depth-.005)/2).applyQuaternion(pose).add(center);
+    backs.setMatrixAt(i,m.compose(p,pose,d.set(w-2*board,h,.005)));
+    backs.setColorAt(i,color);
   });
-  for(const mesh of [volumes,spines,boards,backs,pages]){mesh.receiveShadow=true;mesh.computeBoundingSphere();scene.add(mesh);}
-  const highlight=new THREE.Box3Helper(new THREE.Box3(),0xdfcca5);highlight.visible=false;scene.add(highlight);
-  const artwork=createRoomArtwork(scene,items);
-  return {items,volumes,spines,boards,backs,pages,highlight,artwork,select(index){if(index===null){highlight.visible=false;return;}const s=items[index],p=new THREE.Vector3().fromArray(s.p),d=new THREE.Vector3().fromArray(s.d).multiplyScalar(.55);highlight.box.set(p.clone().sub(d),p.clone().add(d));if(deskDeltas.has(index))highlight.box.applyMatrix4(deskDeltas.get(index));highlight.visible=true;}};
+  // These five instance channels and their order also drive the moving case.
+  for(const mesh of [volumes,spines,boards,backs,pages]){
+    mesh.receiveShadow=true;mesh.computeBoundingSphere();scene.add(mesh);
+  }
+  const highlight=new THREE.Box3Helper(new THREE.Box3(),0xdfcca5);
+  highlight.visible=false;scene.add(highlight);
+  let deskDetails=[];
+  const nativeDesk=deskPress(scene,items,spines,ready).then(meshes=>{deskDetails=meshes||[];}).catch(error=>console.warn('Using the standard desk bindings.',error));
+  const artwork=createFaces(scene,items,Promise.all([ready,nativeDesk]));
+  // Picking up a volume leaves a gap. Retain the exact transforms for
+  // returning it, including the exposed printed faces and sewn desk spines.
+  const putBack=[],deskIndex=items.flatMap((s,i)=>s.access==='desk'?[i]:[]);
+  const facesById=new Map();
+  artwork.ready.then(()=>{
+    for(const {mesh,rest} of artwork.batches)for(const r of rest){
+      if(!facesById.has(r.bookId))facesById.set(r.bookId,[]);
+      facesById.get(r.bookId).push([mesh,r.index]);
+    }
+  });
+  function shift(i,dy){
+    const channels=[[spines,i],[pages,i],[boards,2*i],[boards,2*i+1],[backs,i],...(facesById.get(items[i].bookId)||[])];
+    for(const [mesh,idx]of channels){
+      const m=new THREE.Matrix4();mesh.getMatrixAt(idx,m);
+      putBack.push(()=>{mesh.setMatrixAt(idx,m);mesh.instanceMatrix.needsUpdate=true;});
+      const moved=m.clone();moved.elements[13]+=dy;mesh.setMatrixAt(idx,moved);mesh.instanceMatrix.needsUpdate=true;
+    }
+    if(items[i].access==='desk')for(const mesh of deskDetails){
+      const r=mesh.userData.deskRanges.find(v=>v.index===i);if(!r)continue;
+      const attr=mesh.geometry.attributes.position,lo=3*r.base,hi=lo+3*r.count;
+      const original=attr.array.slice(lo,hi);
+      putBack.push(()=>{attr.array.set(original,lo);attr.needsUpdate=true;});
+      for(let j=lo+1;j<hi;j+=3)attr.array[j]+=dy;
+      attr.needsUpdate=true;
+    }
+  }
+  return {items,volumes,spines,boards,backs,pages,highlight,artwork,held:null,hold(index){
+    for(const restore of putBack)restore();putBack.length=0;this.held=index;
+    if(index===null)return;
+    highlight.visible=false;
+    shift(index,-200);
+    const b=items[index];
+    if(b.access==='desk')for(const i of deskIndex){
+      const s=items[i];
+      if(s.p[1]>b.p[1]&&Math.hypot(s.p[0]-b.p[0],s.p[2]-b.p[2])<.085)shift(i,-b.width);
+    }
+  },select(index){
+    if(index===null){highlight.visible=false;return;}
+    const s=items[index],c=new THREE.Vector3().fromArray(s.p),half=new THREE.Vector3().fromArray(s.d).multiplyScalar(.55);
+    highlight.box.set(c.clone().sub(half),c.clone().add(half));
+    highlight.quaternion.copy(s.access==='desk'?s.pose:rest);
+    highlight.visible=true;
+  }};
 }
-export function createInspection(book,slot){return createDetailedInspection(book,slot,coverColor(book));}
+export function createInspection(book,slot){return heldBook(book,slot);}
