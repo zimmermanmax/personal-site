@@ -41,6 +41,9 @@ export function createSnowfall(scene, roofTriangles, terrainTriangles) {
   const dusk={value:0},clock={value:0};
   const material=new THREE.ShaderMaterial({
     name:'Snowfall · drifting crystals',transparent:true,depthWrite:false,
+    // Keep the same colour blend while recording flake coverage in alpha.
+    blending:THREE.CustomBlending,blendSrc:THREE.SrcAlphaFactor,blendDst:THREE.OneMinusSrcAlphaFactor,
+    blendSrcAlpha:THREE.ZeroFactor,blendDstAlpha:THREE.OneMinusSrcAlphaFactor,
     uniforms:{ dusk,clock },
     vertexShader: /* glsl */`
       attribute float flake;

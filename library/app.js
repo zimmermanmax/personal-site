@@ -41,7 +41,9 @@ function setLook(target){camera.lookAt(...target);lookEuler.setFromQuaternion(ca
 function updateLook(){pitch=THREE.MathUtils.clamp(pitch,-1.36,1.36);camera.quaternion.setFromEuler(lookEuler.set(pitch,yaw,0,'YXZ'));hoverDirty=true;}
 function sizeRenderer(){
   // Bound GPU fill cost on large/retina displays while retaining source detail.
-  renderer.setPixelRatio(Math.min(devicePixelRatio,1.25,Math.sqrt(1024000/(innerWidth*innerHeight))));
+  const lean=matchMedia('(pointer: coarse), (max-width: 760px)').matches||navigator.deviceMemory<=4;
+  const budget=lean?1024000:1680000;
+  renderer.setPixelRatio(Math.min(devicePixelRatio,lean?1.25:1.75,Math.sqrt(budget/(innerWidth*innerHeight))));
   renderer.setSize(innerWidth,innerHeight);
 }
 function enterPlace(name){
@@ -352,7 +354,10 @@ async function initialize(){
     hearthFire=createHearthFire(scene,room,{reducedMotion:reduced});hearthFire.light.castShadow=false;
     if(optics.hdr)hearthFire.group.traverse(m=>{
       if(!m.material?.isShaderMaterial)return;
-      m.material.blendDst=THREE.OneFactor;m.material.defines={...m.material.defines,RADIANCE:1};
+      m.material.blendDst=THREE.OneFactor;
+      // Reserve alpha for motion coverage. RGB stays additive in linear light.
+      m.material.blendDstAlpha=THREE.OneMinusSrcAlphaFactor;
+      m.material.defines={...m.material.defines,RADIANCE:1};
     });
     crop=createVisibility(room,weather.exterior);
     mechanisms=createMechanisms(room,manifest,nativeMotion,reduced);
@@ -361,7 +366,7 @@ async function initialize(){
     lightButton();setHour(hour);
     const openBook=selected;ready=true;
     if(!enterPlace(destination))enterPlace('entrance');
-    review.ready(renderer,()=>({feet:{...feet},camera:camera.position.toArray(),seated,ladderMode,ladderY:getLadderY(),dynamicResolution:optics.moving,mechanisms:{...mechanisms.current}}));
+    review.ready(renderer,()=>({feet:{...feet},camera:camera.position.toArray(),seated,ladderMode,ladderY:getLadderY(),dynamicResolution:optics.moving,samples:optics.count,mechanisms:{...mechanisms.current}}));
     $('load-progress').value=100;$('loading').hidden=true;
     if(openBook!==null)selectBook(openBook);requestAnimationFrame(frame);
   }catch(error){console.error(error);$('loading-fire').hidden=true;$('load-status').textContent='The 3D room could not open on this device. You can still browse every book.';$('loading-search').hidden=false;$('find').style.zIndex='10';}
@@ -372,7 +377,8 @@ function setHour(t){
 function frame(now){
   if(!ready)return;const dt=lastTime?Math.min((now-lastTime)/1000,.104):0;lastTime=now;time+=dt;
   if(!document.hidden){
-    if(mechanisms.update(dt,key=>mechanismClear(key,feet)))syncMovingParts();
+    const mechanismMoved=mechanisms.update(dt,key=>mechanismClear(key,feet));
+    if(mechanismMoved)syncMovingParts();
     if(trail&&canWalk())followTrail(dt);
     if(lightingRig.dusk.value!==hour){
       const t=reduced?hour:THREE.MathUtils.damp(lightingRig.dusk.value,hour,3,dt);
@@ -385,7 +391,7 @@ function frame(now){
     if(!reduced)weather.update(dt,time);
     hearthFire.update(time);lightingRig.pulse.value=hearthFire.flicker.value;
     if(!trail&&!keys.size&&selected===null&&hoverDirty&&now-lastHover>130&&!drag){lastHover=now;hoverDirty=false;const index=pickBook();if(index!==hovered){hovered=index;canvas.style.cursor=index===null?'grab':'pointer';if(index!==null)toast(`${books.items[index].book.title} · Select to pick up`,600);}}
-    if(now>hintUntil)$('hint').textContent='';optics.render(scene,camera);
+    if(now>hintUntil)$('hint').textContent='';optics.render(scene,camera,mechanismMoved,selected,getLadderY());
     if(inspection){
       renderer.autoClear=false;renderer.clearDepth();renderer.render(bookScene,bookCamera);renderer.autoClear=true;
     }

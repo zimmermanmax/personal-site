@@ -92,6 +92,15 @@ function nativeParts(packet){
 function canvasTexture(canvas){
   const t=new THREE.CanvasTexture(canvas);t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=8;return t;
 }
+// WebGL2 allocates immutable texture storage. Release the previous size
+// before replacing a preview, even if that first upload was a single frame.
+function installPrint(texture,image){
+  if(texture.image.width!==image.width||texture.image.height!==image.height){
+    texture.dispose();
+    texture.source=new THREE.Source(image);
+  }else texture.image=image;
+  texture.needsUpdate=true;
+}
 function swatch(color){
   const canvas=document.createElement('canvas');canvas.width=canvas.height=8;
   const ctx=canvas.getContext('2d');ctx.fillStyle=color;ctx.fillRect(0,0,8,8);return canvas;
@@ -160,12 +169,12 @@ export function heldBook(book,slot){
     const layer=async high=>{
       const image=await detailTile(role,index,high);
       if(disposed||(!high&&refined))return;
-      refined=high;texture.image=image;texture.needsUpdate=true;
+      refined=high;installPrint(texture,image);
     };
     jobs.push(Promise.allSettled([layer(false),layer(true)]));
   }
   if(slot?.access==='desk')jobs.push(detailTile('spines',print.spine,false).then(c=>{
-    if(!disposed){spineTexture.image=c;spineTexture.needsUpdate=true;}
+    if(!disposed){installPrint(spineTexture,c);}
   }));
   else titlePlate('spines',print.spine,spineTexture);
   function plate(front,map,width,height,mark=false){
@@ -228,7 +237,7 @@ export function heldBook(book,slot){
       // The packed back is the saved library description, not a scanned cover.
       if(packet.back==='files/back/'+id+'.png'&&book.description?.reviewStatus==='reviewed'){
         const image=await new THREE.ImageLoader().loadAsync('./fireside/'+packet.back);
-        if(!disposed){backTexture.image=image;backTexture.needsUpdate=true;}
+        if(!disposed){installPrint(backTexture,image);}
       }
     }));
   }

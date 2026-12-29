@@ -87,50 +87,75 @@ void main(){
   w/=1.+jump*jump;
   total+=w;visible+=t.x*w;
  }
- vec3 c=texture2D(lightMap,at).rgb;
+ vec4 frame=texture2D(lightMap,at);vec3 c=frame.rgb;
  float lum=dot(c,vec3(.2126,.7152,.0722));
  c*=mix(visible/total,1.,smoothstep(.51,1.28,lum));
  c+=texture2D(bloomMap,at).rgb*.099;
  // Smooth optical falloff. Never darken the separate inspection view.
  vec2 r=at-.5;c*=1.-.355*dot(r,r);
- gl_FragColor=vec4(max(c,vec3(0.)),1.);
+ #ifdef STORED
+  // Compress linear values into four small sample buffers. Keep the
+  // highlight range for the common tone mapper after reconstruction.
+  c=clamp(c,vec3(0.),vec3(48.));
+  gl_FragColor=vec4(sqrt(c/(1.+c)),frame.a);
+ #else
+  gl_FragColor=vec4(max(c,vec3(0.)),1.);
+ #endif
+ #include <tonemapping_fragment>
+ #include <colorspace_fragment>
+}`;
+// Four complementary subpixel locations. At rest every displayed frame
+// integrates the same set. No history from another camera can be shown.
+// The flame and flake shaders mark moving coverage in the alpha channel.
+const offsets=[[-.375,-.125],[.375,.125],[.125,-.375],[-.125,.375]];
+const reconstruct=`
+varying vec2 at;
+uniform sampler2D a,b,c,d;
+uniform float count;
+vec3 radiance(vec4 p){
+ vec3 q=p.rgb*p.rgb;
+ return q/max(vec3(.017),1.-q);
+}
+void main(){
+ vec4 u=texture2D(a,at),v=texture2D(b,at),w=texture2D(c,at),x=texture2D(d,at);
+ vec3 now=radiance(u);
+ vec3 sum=now+radiance(v)*step(2.,count)+radiance(w)*step(3.,count)+radiance(x)*step(4.,count);
+ float stable=min(min(u.a,v.a),min(w.a,x.a));
+ float old=smoothstep(.73,.997,stable);
+ gl_FragColor=vec4(mix(now,sum/count,old),1.);
  #include <tonemapping_fragment>
  #include <colorspace_fragment>
 }`;
 export function createOptics(renderer){
- const gl=renderer.getContext();
  const enabled=renderer.extensions.has('EXT_color_buffer_float');
  const direct={hdr:false,render(scene,camera){renderer.render(scene,camera);}};
  if(!enabled)return direct;
  const lean=matchMedia('(pointer: coarse), (max-width: 760px)').matches||navigator.deviceMemory<=4;
- const supports=gl.getInternalformatParameter(gl.RENDERBUFFER,gl.RGBA16F,gl.SAMPLES);
- const samples=lean?0:Array.from(supports||[]).filter(s=>s>0&&s<=4).sort((a,b)=>a-b)[0]||0;
- // Keep the same camera response and scene in both paths. A GPU that
- // misses frames while turning can trade supersampling for lower latency.
- // The sharp pass resumes at rest. Both targets remain resident so walking
- // never allocates a new render buffer at each footstep.
- const sharp=pipeline(renderer,samples,1);
+ const sharp=pipeline(renderer,1,!lean);
  let travelling,slow=false,first=0,previous=0,average=16,settle=0;
- const last=new THREE.Matrix4();
- return {hdr:true,get moving(){return slow&&performance.now()<settle;},render(scene,camera){
+ let held,ladder,samples=0;
+ const last=new THREE.Matrix4(),view=new THREE.Matrix4();
+ return {hdr:true,get moving(){return slow&&performance.now()<settle;},get count(){return samples;},
+ render(scene,camera,moving,selected,rungs){
   const now=performance.now(),elapsed=now-previous;previous=now;
-  if(!last.equals(camera.matrixWorld)){
-   last.copy(camera.matrixWorld);settle=now+235;
+  view.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
+  if(!last.equals(view)||moving||held!==selected||ladder!==rungs||elapsed>200){
+   last.copy(view);settle=now+126;held=selected;ladder=rungs;
   }
-  if(elapsed>4&&elapsed<110&&!(slow&&now<settle)){
+  if(elapsed>4&&elapsed<125&&!(slow&&now<settle)){
    average=average*.92+elapsed*.08;
    if(++first>22&&average>23.8)slow=true;
    else if(first>90&&average<17.5)slow=false;
   }
   if(slow&&now<settle){
-   travelling??=pipeline(renderer,0,lean?.83:.762);
-   travelling(scene,camera);
-  }else sharp(scene,camera);
+   travelling??=pipeline(renderer,lean?.83:.70,false);
+   travelling(scene,camera,false);samples=0;
+  }else samples=sharp(scene,camera,now>=settle&&!lean,samples===0);
  }};
 }
-function pipeline(renderer,samples,scale){
+function pipeline(renderer,scale,refine){
  const depth=new THREE.DepthTexture(1,1,THREE.UnsignedIntType);
- const color=new THREE.WebGLRenderTarget(1,1,{type:THREE.HalfFloatType,depthTexture:depth,samples});
+ const color=new THREE.WebGLRenderTarget(1,1,{type:THREE.HalfFloatType,depthTexture:depth,samples:0});
  const buffer=(settings={})=>new THREE.WebGLRenderTarget(1,1,{type:THREE.HalfFloatType,depthBuffer:false,...settings});
  const shade=buffer({format:THREE.RGFormat,minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter});
  const bloom=buffer(),blur=buffer();
@@ -148,22 +173,55 @@ function pipeline(renderer,samples,scale){
  }
  const horizon=pass(contact,shared),hot=pass(glare,shared);
  const horizontal=pass(soften,{sourceMap:bloom.texture,stepUV:across}),vertical=pass(soften,{sourceMap:blur.texture,stepUV:up});
- const finish=pass(develop,{...shared,small,shadeMap:shade.texture,bloomMap:bloom.texture},true);
+ const expose={...shared,small,shadeMap:shade.texture,bloomMap:bloom.texture};
+ const finish=pass(develop,expose,true);
+ const record=refine&&pass('#define STORED\n'+develop,expose,false);
+ const plates=refine?offsets.map(()=>buffer({type:THREE.UnsignedByteType,minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter})):[];
+ const mixMat=refine&&new THREE.ShaderMaterial({vertexShader:vertex,fragmentShader:reconstruct,
+   depthTest:false,depthWrite:false,uniforms:{a:{value:null},b:{value:null},c:{value:null},d:{value:null},count:{value:4}}});
+ let n=0,k=0;
+ function resolve(){
+  const u=mixMat.uniforms;
+  u.a.value=plates[k].texture;
+  u.b.value=n>1?plates[(k+3)%4].texture:u.a.value;
+  u.c.value=n>2?plates[(k+2)%4].texture:u.b.value;
+  u.d.value=n>3?plates[(k+1)%4].texture:u.a.value;
+  u.count.value=n;
+  mesh.material=mixMat;renderer.setRenderTarget(null);renderer.render(mesh,screen);
+  k=(k+1)%4;
+ }
  const size=pair();
  function resize(){
   renderer.getDrawingBufferSize(size);
   const w=Math.max(1,Math.round(size.x*scale)),h=Math.max(1,Math.round(size.y*scale));
   if(w===color.width&&h===color.height)return;
+  n=k=0;for(const plate of plates)plate.setSize(w,h);
   color.setSize(w,h);shade.setSize(Math.ceil(w/2),Math.ceil(h/2));
   for(const target of [bloom,blur])target.setSize(Math.ceil(w/4),Math.ceil(h/4));
   px.set(1/w,1/h);small.set(1/shade.width,1/shade.height);
   across.set(1.38/bloom.width,0);up.set(0,1.38/bloom.height);
  }
  renderer.info.autoReset=false;
- return (scene,camera)=>{
+ return (scene,camera,still,restart)=>{
   resize();plane.set(camera.near,camera.far);
-  lens.set(1/camera.projectionMatrix.elements[0],1/camera.projectionMatrix.elements[5]);
-  renderer.info.reset();renderer.setRenderTarget(color);renderer.render(scene,camera);
-  horizon(shade);hot(bloom);horizontal(blur);vertical(bloom);finish(null);
+  const p=camera.projectionMatrix.elements;
+  lens.set(1/p[0],1/p[5]);
+  if(!still||restart)n=k=0;
+  renderer.info.reset();renderer.setRenderTarget(color);
+  const x=p[8],y=p[9];
+  if(still){
+   p[8]+=offsets[k][0]*2*px.x;p[9]+=offsets[k][1]*2*px.y;
+   camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+  }
+  try{renderer.render(scene,camera);}
+  finally{if(still){
+   p[8]=x;p[9]=y;
+   camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+  }}
+  horizon(shade);hot(bloom);horizontal(blur);vertical(bloom);
+  if(still){
+   record(plates[k]);n=Math.min(n+1,4);resolve();
+  }else finish(null);
+  return n;
  };
 }

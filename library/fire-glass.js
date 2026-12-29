@@ -120,7 +120,7 @@ function makePlumes(clock, dusk) {
         vec3 light = 1. - exp(-tau);
         #ifdef RADIANCE
           // Linear radiance adds before the shared camera response.
-          gl_FragColor=vec4(tau*vec3(2.95,1.41,.72),1.);
+          gl_FragColor=vec4(tau*vec3(2.95,1.41,.72),clamp(tau.r*5.,0.,1.));
         #else
           gl_FragColor = sRGBTransferEOTF(vec4(light, 1.));
         #endif

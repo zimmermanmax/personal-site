@@ -10,6 +10,13 @@ const atmosphere = /* glsl */`
   float haze(vec2 p) {
     return dot(grain(p),vec3(.58,.31,.11));
   }
+  // Match the cooler winter light in the native interior views. The
+  // exposure opens continuously as the visitor walks out onto the porch.
+  float windowLight(){
+    float distanceFromDoor=cameraPosition.z;
+    float daylight=1.-smoothstep(.01,1.,dusk);
+    return daylight*(1.-smoothstep(1.72,4.64,distanceFromDoor));
+  }
   vec3 horizon(vec3 dir) {
     float rim=pow(max(0.,dot(dir,normalize(vec3(1.,.03,-1.)))),6.);
     return mix(vec3(.94,1.055,1.15)+vec3(.55,.36,.19)*rim,
@@ -55,7 +62,7 @@ export function winterSky(uniforms) {
       varying vec3 vDir;
       void main(){
         vec3 dir=normalize(vDir);
-        gl_FragColor=vec4(sky(dir),1.);
+        gl_FragColor=vec4(sky(dir)*mix(1.,.48,windowLight()),1.);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`
@@ -300,10 +307,11 @@ const surface=/* glsl */`
       vec3 bounce=mix(ambient,cloudy,dusk)*(.25+.75*visible);
       vec3 sunlight=vec3(1.25,1.092,.806)*exposed*cosSun;
       vec3 direct=mix(sunlight,sunlight*.013,dusk);
-      vec3 radiance=albedo*(bounce+direct);
+      float interior=windowLight();
+      vec3 radiance=albedo*(bounce*mix(1.,.51,interior)+direct*mix(1.,.213,interior));
       radiance+=vec3(.97,.91,.83)*sheen*exposed*pow(max(0.,dot(normalize(sunDir+eye),n)),12.);
     #endif
-    gl_FragColor=vec4(air(radiance,p),alpha);
+    gl_FragColor=vec4(air(radiance,p)*mix(vec3(1.),vec3(.853,.896,.927),windowLight()),alpha);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }

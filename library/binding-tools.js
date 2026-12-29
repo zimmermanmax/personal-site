@@ -98,9 +98,15 @@ export function enrich(mat,{spine=false,near=false,held=null,side=0}={}){
   const parent=mat.onBeforeCompile,baseKey=mat.customProgramCacheKey();
   const kind=held?'hand':near?'near':'room';
   if(near){mat.bumpMap=grain(2);mat.bumpScale=.00023;}
+  const close=!!(near||held);
+  const tooled=spine||!!(held&&(side>0?held.print.fore:held.print.rear)>=0);
+  // Only close surfaces use the anisotropic branch of Three's GGX model.
+  // The existing map, material and direct lights still render in one pass.
+  if(close)mat.defines={...mat.defines,USE_ANISOTROPY:''};
   mat.onBeforeCompile=(shader,renderer)=>{
     parent.call(mat,shader,renderer);
     shader.uniforms.pressDusk=hour;
+    if(close)shader.uniforms.anisotropyVector={value:new THREE.Vector2(1,0)};
     const qualifiers=held?'uniform':'attribute';
     if(held){
       shader.uniforms.bindingSize={value:new THREE.Vector4(held.print.finish,side,held.depth,held.height)};
@@ -117,6 +123,10 @@ export function enrich(mat,{spine=false,near=false,held=null,side=0}={}){
         vec2 pressUV=vCaseUV;
         if(bindingSize.y< -1.5)pressUV=(vCaseUV-vec2(.5,.205))*abs(bindingSize.zw)/.026+.5;
         vMapUv=pressRect.xy+pressUV*pressRect.zw;`:''}
+      #ifdef USE_ANISOTROPY
+        // Local print axes, independent of the containing atlas or shelf pose.
+        vUv=vCaseUV;
+      #endif
       #ifdef USE_BUMPMAP
         vBumpMapUv=vCaseUV*vec2(${spine?'1.16':'3.28'},5.32);
       #endif
@@ -152,7 +162,7 @@ export function enrich(mat,{spine=false,near=false,held=null,side=0}={}){
         joint=.19*(1.-smoothstep(.001,.012,abs(nearHinge-.043)));
         float turn=min(caseEdges.x*vBindingSize.z,caseEdges.y*abs(vBindingSize.w));
         joint+=.15*(1.-smoothstep(.0002,.0016,turn));
-        foil=0.;`}
+        ${tooled?'':'foil=0.;'}`}
       ${held?'occlusion=0.;':`
         float shelfSeat=1.-smoothstep(.0,.037,unrolled.y);
         if(vBindingSize.w>0.)occlusion+=.22*shelfSeat+.07*smoothstep(.87,1.,unrolled.y);
@@ -162,15 +172,53 @@ export function enrich(mat,{spine=false,near=false,held=null,side=0}={}){
     // Some room materials already amend this chunk to select the book finish.
     // Install after that decision so the relief always uses the final roughness.
     shader.fragmentShader=shader.fragmentShader.replace('#include <metalnessmap_fragment>',`
-      roughnessFactor=clamp(roughnessFactor-.062*ink-.21*foil+.085*joint,.305,.96);
+      ${close?`
+        // Fade pressed relief and directional polish where the print is
+        // smaller than a pixel. All dimensions below are in metres.
+        vec2 pressMetres=vCaseUV*vec2(${spine?'.054':'vBindingSize.z'},abs(vBindingSize.w));
+        vec2 pressStep=vec2(length(dFdx(pressMetres)),length(dFdy(pressMetres)));
+        float pressDetail=1.-smoothstep(.00055,.00195,max(pressStep.x,pressStep.y));
+        float jacket=1.-step(.5,coverKind);
+        float linen=1.-step(.5,abs(coverKind-2.));
+        float printed=${tooled?'ink':'0.'};
+        float sealed=${tooled?'jacket':'step(.5,bindingSide)*(.34+.66*jacket)'};
+        float polish=.069*sealed+.026*printed+.093*foil;
+        roughnessFactor=clamp(roughnessFactor-.062*ink-.21*foil+.085*joint-polish*pressDetail,
+          mix(.36,.315,foil),.96);
+      `:'roughnessFactor=clamp(roughnessFactor-.062*ink-.21*foil+.085*joint,.305,.96);'}
       #include <metalnessmap_fragment>
       metalnessFactor=max(metalnessFactor,.38*foil);
     `);
-    if(near||held)shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
-      vec2 stampSlope=vec2(dFdx(ink),dFdy(ink));
-      normal=normalize(normal+vec3(stampSlope*(.032+.049*foil),0.));`);
+    if(close){
+      shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_maps>',`
+        #if defined(USE_BUMPMAP) && !defined(USE_NORMALMAP)
+          // Reuse the existing three bump samples. Fold the shallow impression
+          // into the surface gradient so it turns with the book, with a bound
+          // on the slope at grazing angles and at the edges of fine letters.
+          vec2 raised=dHdxy_fwd()*(.16+.21*linen-.077*sealed);
+          vec2 impression=vec2(dFdx(printed),dFdy(printed))*(.000012+.000012*foil);
+          vec2 slope=(raised-impression)*pressDetail/max(pressStep,vec2(.00028));
+          slope*=inversesqrt(1.+170.*dot(slope,slope));
+          normal=perturbNormalArb(-vViewPosition,normal,slope,faceDirection);
+        #else
+          #include <normal_fragment_maps>
+        #endif`);
+      shader.fragmentShader=shader.fragmentShader.replace('#include <lights_physical_fragment>',`
+        #include <lights_physical_fragment>
+        #ifdef USE_ANISOTROPY
+          // Normalise the print direction separately. A long, narrow spine
+          // and a broad cover have different UV scales on the same stock.
+          vec3 across=tbn[0]-normal*dot(tbn[0],normal);
+          across*=inversesqrt(max(dot(across,across),1.e-10));
+          float stretch=pressDetail*(.10+.16*sealed+.054*linen+.23*foil);
+          material.anisotropyT=across;
+          material.anisotropyB=cross(normal,across);
+          material.anisotropy=stretch;
+          material.alphaT=mix(material.roughness*material.roughness,1.,stretch*stretch);
+        #endif`);
+    }
   };
-  mat.customProgramCacheKey=()=>baseKey+'-bindery29-'+kind+(spine?'-spine':'-wrap');
+  mat.customProgramCacheKey=()=>baseKey+'-bindery30-'+kind+(spine?'-spine':tooled?'-stamp':'-wrap');
   return held?mat:shelfLight(mat);
 }
 
