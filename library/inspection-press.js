@@ -3,31 +3,15 @@
 // In the reader the front faces the camera and the spine sits on its left.
 import * as THREE from 'three';
 import { paintBookBack, createShelfPaperMaterial } from './book-finish.js';
-import { stock, finishRoughness, signatures, boardGeometry, foldedSpine, crownHeight, detailTile } from './shelf-press.js';
+import { enrich, grain, nativeFold, handDetails, nativeCordMaterial, jacketGeometry, cutLeaves, wrap, shelfLight } from './binding-tools.js';
+import { stock, finishRoughness, signatures, boardGeometry, detailTile } from './shelf-press.js';
 
-const loader=new THREE.TextureLoader(),grainMaps=new Map();
+const loader=new THREE.TextureLoader();
 let leafTemplate;
 function hash(id){
   let n=0;
   for(const c of id)n=(Math.imul(n,31)+c.charCodeAt(0))>>>0;
   return n;
-}
-function grain(type){
-  if(grainMaps.has(type))return grainMaps.get(type);
-  const n=128,pixels=new Uint8Array(n*n*4);
-  let seed=3427+type;
-  for(let y=0;y<n;y++)for(let x=0;x<n;x++){
-    seed=(Math.imul(1664525,seed)+1013904223)>>>0;
-    const noise=(seed/4294967296-.5);
-    const weave=type===2?Math.sin(x*Math.PI*.5)*Math.sin(y*Math.PI*.5)*.41:0;
-    const i=4*(x+y*n);
-    pixels[i]=128+80*(noise+weave);pixels[i+1]=231-33*(noise+weave);
-    pixels[i+2]=0;pixels[i+3]=255;
-  }
-  const t=new THREE.DataTexture(pixels,n,n);
-  t.wrapS=t.wrapT=THREE.RepeatWrapping;t.repeat.set(3,5);
-  t.generateMipmaps=true;t.minFilter=THREE.LinearMipmapLinearFilter;t.magFilter=THREE.LinearFilter;t.needsUpdate=true;
-  grainMaps.set(type,t);return t;
 }
 function stockMaterial(){
   if(!leafTemplate)leafTemplate=createShelfPaperMaterial(new THREE.BufferGeometry(),[]);
@@ -53,12 +37,12 @@ function boardUV(g){
   g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));return g;
 }
 function cordUV(g){
-  const {position:p}=g.attributes,color=[],uv=[];
+  const {position:p}=g.attributes,uv=[];
   for(let i=0;i<p.count;i++){
-    const band=Math.floor((p.getZ(i)+.3)*1280)%4;
-    color.push(...(band===0||band===3?[.13,.052,.029]:[.78,.549,.287]));uv.push(p.getX(i),p.getY(i));
+    const u=(p.getZ(i)+.3)/.0022;
+    uv.push(.13*p.getY(i),u);
   }
-  g.setAttribute('color',new THREE.Float32BufferAttribute(color,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));return g;
+  g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));return g;
 }
 function unpack(value){
   const binary=atob(value),data=new Uint8Array(binary.length);
@@ -120,6 +104,7 @@ function blankReverse(canvas,id,color,aspect){
 export function heldBook(book,slot){
   const id=book.id,print=stock(id),{color,finish}=print;
   const h=slot?.height||.27,w=slot?.width||.052,d=slot?.depth||.18;
+  const copy={...slot,print,width:w,height:h,depth:d,bookId:id};
   const scale=.76/h,board=Math.min(.0025,w*.08);
   const group=new THREE.Group(),binding=new THREE.Group(),body=new THREE.Group();
   group.rotation.set(-.055,.48,0);group.add(binding);binding.scale.setScalar(scale);binding.add(body);
@@ -130,19 +115,30 @@ export function heldBook(book,slot){
   const attach=(parent,g,m,name)=>{
     const o=new THREE.Mesh(g,m);o.name=name+' | '+id;parent.add(o);return o;
   };
-  const removeBody=()=>{
-    for(const o of [...body.children]){o.geometry.dispose();o.removeFromParent();}
+  const replaceCase=()=>{
+    for(const o of [...body.children]){
+      if(o.material===paper)continue;
+      o.geometry.dispose();o.removeFromParent();
+    }
   };
   const roughness=finishRoughness(finish);
   const surface={roughness,bumpMap:grain(finish),bumpScale:[.00017,.00021,.00039,.00031][finish],roughnessMap:grain(finish)};
   const leather=material({...surface,color}),paper=stockMaterial();
   materials.add(paper);
-  const cords=material({vertexColors:true,roughness:.87});
+  const cords=nativeCordMaterial();materials.add(cords);
+  const fittings=handDetails(binding,copy);
   const spineTexture=canvasTexture(swatch(color));textures.add(spineTexture);
-  const spine=material({...surface,vertexColors:true,map:spineTexture});
+  const spine=enrich(material({...surface,vertexColors:true,map:spineTexture}),{spine:true,held:copy});
   const names=['Held boards','Held paper','Held spine','Held endbands'],mats=[leather,paper,spine,cords];
   const piece=(g,part)=>{
-    if(part===0)boardUV(g);
+    if(part===0){
+      const p=g.attributes.position;
+      for(let i=0;i<p.count;i++){
+        const z=p.getZ(i),coat=THREE.MathUtils.clamp((Math.abs(z)-w*.5+board)/board,0,1);
+        p.setZ(i,z-Math.sign(z)*wrap*coat);
+      }
+      boardUV(g);
+    }
     if(part===1)leafUV(g,id,w-2*board);
     if(part===3)cordUV(g);
     return attach(body,g,mats[part],names[part]);
@@ -153,15 +149,10 @@ export function heldBook(book,slot){
     g.scale(board,h,d);g.rotateY(-Math.PI/2);g.translate(0,0,sign*(w-board)/2);
     piece(g,0);
   }
-  piece(new THREE.BoxGeometry(.005,h,w-2*board).translate(-(d-.005)/2,0,0),0);
-  piece(new THREE.BoxGeometry(d-.012,h-.01,w-2*board),1);
-  const rolled=foldedSpine(true);
-  rolled.scale(w-.00017,h-.000055,crownHeight(print));
-  rolled.rotateY(-Math.PI/2);rolled.translate(-d/2+.000205,0,0);piece(rolled,2);
-  if(finish>=2)for(const sign of [-1,1]){
-    const g=new THREE.CylinderGeometry(.001,.001,w-.0048,8,44,true);
-    g.rotateX(Math.PI/2);g.translate(-d/2+.00586,sign*(h/2-.00488),0);piece(g,3);
-  }
+  piece(new THREE.BoxGeometry(.00628,h,w-2*board).translate(-(d-.00628)/2,0,0),0);
+  piece(cutLeaves(copy),1);
+  const rolled=nativeFold(copy);
+  rolled.rotateY(-Math.PI/2);piece(rolled,2);
   // While an individual high-resolution sheet decodes, the user can already
   // examine the identically designed room copy.
   function titlePlate(role,index,texture){
@@ -179,9 +170,17 @@ export function heldBook(book,slot){
   else titlePlate('spines',print.spine,spineTexture);
   function plate(front,map,width,height,mark=false){
     textures.add(map);
-    const mat=material({...surface,roughness:mark?roughness:.80,map,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1});
-    const o=attach(binding,new THREE.PlaneGeometry(width,height),mat,front?'Held front artwork':'Held back artwork');
-    o.position.z=(front?1:-1)*(w/2+.000065);
+    const mat=enrich(material({...surface,roughness:mark?roughness:.80,map,
+      polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1}),{held:copy,side:front?1:-1});
+    const face=jacketGeometry(true);
+    if(!front){
+      face.rotateZ(Math.PI);
+      const uv=face.attributes.uv;
+      for(let j=0;j<uv.count;j++)uv.setXY(j,1-uv.getX(j),1-uv.getY(j));
+    }
+    face.scale(width,height,1);
+    const o=attach(binding,face,mat,front?'Held front artwork':'Held back artwork');
+    o.position.z=(front?1:-1)*(w/2-.000014);
     if(!front)o.rotation.y=Math.PI;
     o.userData.illustrativeStamp=mark;return o;
   }
@@ -193,7 +192,7 @@ export function heldBook(book,slot){
       plate(true,t,H*aspect,H);
     }));
   }else if(print.fore>=0){
-    const t=canvasTexture(swatch(color));plate(true,t,d-.0011,h-.0011,true);titlePlate('covers',print.fore,t);
+    const t=canvasTexture(swatch(color));plate(true,t,d,h,true);titlePlate('covers',print.fore,t);
   }
   const backCanvas=document.createElement('canvas');
   if(book.description?.reviewStatus==='reviewed'&&book.description.text){
@@ -218,7 +217,13 @@ export function heldBook(book,slot){
     }).then(async packet=>{
       if(disposed)return;
       const geometry=nativeParts(packet);
-      removeBody();geometry.forEach((g,i)=>{if(g)piece(g,i);});
+      // Keep the native case and rolled binding. The cut block below it
+      // resolves its recessed fore-edge and individual gatherings.
+      replaceCase();geometry.forEach((g,i)=>{
+        if(!g)return;
+        if(i===1)g.dispose();else piece(g,i);
+      });
+      if(geometry[3])fittings.native();
       body.userData.nativeBinding=true;
       // The packed back is the saved library description, not a scanned cover.
       if(packet.back==='files/back/'+id+'.png'&&book.description?.reviewStatus==='reviewed'){
@@ -233,7 +238,8 @@ export function heldBook(book,slot){
     dispose(){
       if(disposed)return;
       disposed=true;group.removeFromParent();
-      binding.traverse(o=>o.geometry?.dispose());
+      fittings.dispose();
+      binding.traverse(o=>{if(o.parent!==binding||o.userData.illustrativeStamp!==undefined)o.geometry?.dispose();});
       materials.forEach(m=>m.dispose());textures.forEach(t=>t.dispose());
     }
   };
@@ -267,7 +273,8 @@ export async function deskPress(scene,items,spines,spineReady){
       for(let k=0;k<a.position.count;k++){
         position.push(...v.fromBufferAttribute(a.position,k).applyQuaternion(q).add(center));
         normal.push(...v.fromBufferAttribute(a.normal,k).applyQuaternion(q).normalize());
-        color.push(...v.fromBufferAttribute(a.color,k));
+        if(part===2)color.push(...v.fromBufferAttribute(a.color,k));
+        else uv.push(a.uv.getX(k),a.uv.getY(k));
         if(part===2)uv.push(rect.getX(index)+rect.getZ(index)*a.uv.getX(k),rect.getY(index)+rect.getW(index)*a.uv.getY(k));
       }
       for(const k of g.index.array)indices.push(base+k);
@@ -277,10 +284,10 @@ export async function deskPress(scene,items,spines,spineReady){
     const g=new THREE.BufferGeometry();
     g.setAttribute('position',new THREE.Float32BufferAttribute(position,3));
     g.setAttribute('normal',new THREE.Float32BufferAttribute(normal,3));
-    g.setAttribute('color',new THREE.Float32BufferAttribute(color,3));
-    if(part===2)g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+    if(part===2)g.setAttribute('color',new THREE.Float32BufferAttribute(color,3));
+    g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
     g.setIndex(indices);
-    const mat=new THREE.MeshStandardMaterial({map:part===2?map:null,vertexColors:true,roughness:part===2?.67:.82});
+    const mat=shelfLight(part===2?new THREE.MeshStandardMaterial({map,vertexColors:true,roughness:.64}):nativeCordMaterial());
     const mesh=new THREE.Mesh(g,mat);
     mesh.name=part===2?'Desk · native rolled spines':'Desk · native woven endbands';
     mesh.userData.deskRanges=ranges;mesh.receiveShadow=true;out.push(mesh);

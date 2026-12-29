@@ -118,7 +118,12 @@ function makePlumes(clock, dusk) {
         float strength = max(0., burn.z) * mix(1., 1.085, dusk);
         vec3 tau = strength * h * h * vec3(7.72, 3.14 * sqrt(h), 1.58 * h * h);
         vec3 light = 1. - exp(-tau);
-        gl_FragColor = sRGBTransferEOTF(vec4(light, 1.));
+        #ifdef RADIANCE
+          // Linear radiance adds before the shared camera response.
+          gl_FragColor=vec4(tau*vec3(2.95,1.41,.72),1.);
+        #else
+          gl_FragColor = sRGBTransferEOTF(vec4(light, 1.));
+        #endif
         #include <colorspace_fragment>
       }`
   });

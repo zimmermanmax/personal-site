@@ -14,9 +14,9 @@ function paperMaterial(){return new THREE.MeshStandardMaterial({...paperMaps(),c
 
 // Box vertices are still in a unit cube here; dimensions and the stacking axis
 // belong to each book, before its shelf or desk transform is applied.
-export function createShelfPaperMaterial(geometry,items){
+export function createShelfPaperMaterial(geometry,items,local=false){
   const spec=new Float32Array(items.length*4),phase=new Float32Array(items.length*2);
-  items.forEach((s,i)=>{const b=Math.min(.0025,s.width*.08),west=s.wall==='West';
+  items.forEach((s,i)=>{const b=Math.min(.0025,s.width*.08),west=!local&&s.wall==='West';
     spec.set(west?[s.depth-.012,s.height-.01,s.width-2*b,1]:[s.width-2*b,s.height-.01,s.depth-.012,0],i*4);
     const h=hash(s.bookId);phase.set([(h&1023)/1024,((h>>>10)&2047)/2048],i*2);
   });

@@ -1,37 +1,155 @@
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import {applySnowMaterial} from './snow-material.js';
+import {applySnowMaterial,winterSky} from './snow-material.js';
+import {winterCanopy} from './winter-canopy.js';
 import {createSnowfall} from './snowfall.js';
+
 const read=async url=>{const r=await fetch(url);if(!r.ok)throw new Error(`Landscape asset unavailable: ${r.status}`);return r.json();};
 const nativePoint=([x,y,z])=>[x,-z,y];
-// Picture and window area fixtures belong inside the room. Evaluating their
-// unshadowed light over the entire forest is costly and lights the wrong space.
-const areaGuard='#if ( NUM_RECT_AREA_LIGHTS > 0 ) && defined( RE_Direct_RectArea )';
-if(THREE.ShaderChunk.lights_fragment_begin.split(areaGuard).length!==2)throw new Error('Unexpected outdoor lighting shader');
-const outdoorLighting=THREE.ShaderChunk.lights_fragment_begin.replace(areaGuard,'#if 0');
-function prepareOutdoorMaterial(material){
-  applySnowMaterial(material);
-  const previousCompile=material.onBeforeCompile,previousKey=material.customProgramCacheKey();
-  material.onBeforeCompile=function(shader,renderer){
-    previousCompile.call(this,shader,renderer);
-    shader.fragmentShader=shader.fragmentShader.replace('#include <lights_fragment_begin>',outdoorLighting);
-  };
-  material.customProgramCacheKey=()=>previousKey+'|outdoor-no-indoor-area-v1';material.needsUpdate=true;
+
+function generator(state){
+  return ()=>((state=(Math.imul(state,1664525)+1013904223)>>>0)/4294967296);
 }
+function weatherNoise(){
+  const random=generator(38241),data=new Uint8Array(256*256*4);
+  for(let i=0;i<data.length;i++)data[i]=random()*256;
+  const map=new THREE.DataTexture(data,256,256);
+  map.wrapS=map.wrapT=THREE.RepeatWrapping;
+  map.magFilter=THREE.LinearFilter;
+  map.minFilter=THREE.LinearMipmapLinearFilter;
+  map.generateMipmaps=true;map.needsUpdate=true;
+  return map;
+}
+
+// A prefiltered coverage mask for the triangular shoots on the retained
+// trees. Stems fork into two ranks of branchlets with combs of side needles.
+// The mask follows each shoot's own plane and never rotates to the viewer.
+function balsam(){
+  const n=256,bytes=new Uint8Array(n*n),random=generator(61);
+  function stroke(x,y,X,Y,r,tip,tint){
+    const v=X-x,w=Y-y,len=v*v+w*w;
+    const x0=Math.max(0,Math.floor(Math.min(x,X)-r-1));
+    const y0=Math.max(0,Math.floor(Math.min(y,Y)-r-1));
+    const x1=Math.min(n,Math.max(x,X)+r+1);
+    const y1=Math.min(n,Math.max(y,Y)+r+1);
+    for(let j=y0;j<y1;j++)for(let i=x0;i<x1;i++){
+      const t=Math.max(0,Math.min(1,((i-x)*v+(j-y)*w)/len));
+      const d=Math.sqrt((i-x-t*v)**2+(j-y-t*w)**2);
+      const strength=tint*Math.min(1,r+(tip-r)*t+.5-d);
+      const k=i+n*j;
+      if(strength>bytes[k])bytes[k]=strength;
+    }
+  }
+  stroke(127,-4,128,253,5.4,.75,203);
+  for(const sign of [-1,1])for(let k=0;k<11;k++){
+    const y=2+k*20+random()*8;
+    const spread=(1-y/282)*(.78+random()*.22);
+    const x=128+sign*102*spread,Y=y+43*spread;
+    stroke(128,y,x,Y,2.34,.67,226);
+    for(let j=0;j<36;j++){
+      const t=j/37,xx=128+(x-128)*t,yy=y+(Y-y)*t;
+      const s=j%2?1:-1,len=(.81+.37*random())*(15-5*t);
+      stroke(xx,yy,xx+sign*(.53-s*.32)*len,yy+(s+.42)*len,
+        1.38+random()*.91,.39,158+random()*97);
+    }
+  }
+  const map=new THREE.DataTexture(bytes,n,n,THREE.RedFormat);
+  map.magFilter=THREE.LinearFilter;map.minFilter=THREE.LinearMipmapLinearFilter;
+  map.generateMipmaps=true;map.needsUpdate=true;
+  return map;
+}
+
+// Twenty-six sky directions and fourteen finite-disk sunlight directions
+// were projected through the original grove, retaining the exact glTF vertex
+// order. A separate high resolution field captures shadows on the ground.
+const total=1569324, pixels=1536*2048, volume=240*240*96;
+const types=['TERRAIN GRAVEL','PAVING','STONE','STONE','STONE','BARK','BARK',
+  'EVERGREEN','EVERGREEN','EVERGREEN','BOUGH_SNOW','EVERGREEN','EVERGREEN','EVERGREEN',
+  'BIRCH','EVERGREEN','EVERGREEN','EVERGREEN','TERRAIN','STONE','STONE','STONE','TERRAIN BANK','WATER'];
+async function readDaylight(){
+  const r=await fetch('./assets/walk28/grove-W28.bin');
+  if(!r.ok)throw Error('Woodland lighting unavailable');
+  const packet=await r.arrayBuffer();
+  if(typeof DecompressionStream==='undefined'&&new Uint8Array(packet)[0]===31)return null;
+  const data=new Uint8Array(new Uint8Array(packet)[0]===31?
+    await new Response(new Blob([packet]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer():packet);
+  if(data.length!==total+pixels*4+volume+85)throw Error('Incomplete woodland lighting');
+  return data;
+}
+
+function makeLight(data){
+  const surface=total+pixels*4;
+  const floor=data?new THREE.DataTexture(data.subarray(total,surface),1536,2048):
+                   new THREE.DataTexture(new Uint8Array([152,204,252,216]),1,1);
+  const trees=data?new THREE.Data3DTexture(data.subarray(surface,surface+volume),240,240,96):
+                   new THREE.Data3DTexture(new Uint8Array([0]),1,1,1);
+  trees.format=THREE.RedFormat;
+  for(const tex of [floor,trees]){
+    tex.minFilter=THREE.LinearMipmapLinearFilter;tex.magFilter=THREE.LinearFilter;
+    tex.generateMipmaps=true;tex.needsUpdate=true;
+  }
+  return {woodlandFloor:{value:floor},reflectionVolume:{value:trees},
+          shootMask:{value:balsam()},weatherNoise:{value:weatherNoise()},weatherTime:{value:0},dusk:{value:0}};
+}
+
+function prepareSprays(g,seed){
+  const p=g.attributes.position.array,ix=g.index.array;
+  const uv=new Uint8Array(p.length),random=generator(seed);
+  function span(a,b){
+    const x=p[a]-p[b],y=p[a+1]-p[b+1],z=p[a+2]-p[b+2];
+    return x*x+y*y+z*z;
+  }
+  function place(i,x,y,key){uv[i]=x;uv[i+1]=y;uv[i+2]=key;}
+  // Branch sprays are triangular fans without UVs. Set the widest two sides
+  // on either side of the stem. The base spans the shortest of three edges.
+  for(let i=0;i<ix.length;i+=3){
+    const a=ix[i]*3,b=ix[i+1]*3,c=ix[i+2]*3;
+    const ab=span(a,b),bc=span(b,c),ca=span(c,a),key=random()*256;
+    const tip=ab<bc&&ab<ca?c:bc<ca?a:b;
+    place(tip,128,255,key);
+    place(tip===a?b:tip===b?c:a,0,0,key);
+    place(tip===a?c:tip===b?a:b,255,0,key);
+  }
+  g.setAttribute('sprig',new THREE.BufferAttribute(uv,3,true));
+}
+
+function illuminate(exterior,data,uniforms){
+  let offset=0,rock=total+pixels*4+volume;
+  for(let i=0;i<types.length;i++){
+    const node=exterior.getObjectByName('CARRIAGE_LANDSCAPE_BATCH_'+String(i).padStart(3,'0'));
+    if(!node?.isMesh)throw Error('Woodland geometry changed at batch '+i);
+    const g=node.geometry, n=g.attributes.position.count;
+    const lightSamples=data?data.subarray(offset,offset+n):new Uint8Array(n).fill(0xba);
+    g.setAttribute('lightSample',new THREE.BufferAttribute(lightSamples,1));
+    if(types[i]==='EVERGREEN'||types[i]==='BOUGH_SNOW')prepareSprays(g,1042+i*13);
+    if(data&&i>=19&&i<=21){
+      // The native 21-vertex bank stones need a little seat in the snow.
+      const p=g.attributes.position.array;
+      for(let k=0;k<n;k+=21){
+        const seat=data[rock++]*.001;
+        for(let j=k;j<k+21;j++)p[j*3+1]-=seat;
+      }
+      g.computeBoundingSphere();
+    }
+    applySnowMaterial(node.material,uniforms,types[i]);
+    offset+=n;
+  }
+  if(offset!==total)throw Error('Unexpected woodland vertex count');
+}
+
 export async function createWoodland(scene,release,roomBase){
   const base='./assets/carriage-v18/landscape/';
-  const [environment,roomEnvironment,surfaces]=await Promise.all([
-    read(base+'environment-manifest-v15.json'),read(roomBase+'environment-manifest-v15.json'),read(base+'runtime-surfaces-v15.json')
+  const [environment,roomEnvironment,surfaces,gltf,data,specimens]=await Promise.all([
+    read(base+'environment-manifest-v15.json'),read(roomBase+'environment-manifest-v15.json'),
+    read(base+'runtime-surfaces-v15.json'),loadGrove(base),
+    readDaylight().catch(e=>{console.warn('Using diffuse winter sky.',e);return null;}),
+    fetch('./assets/walk28/grove-Wtrees.bin').then(r=>r.ok?r.arrayBuffer():null).catch(()=>null)
   ]);
   if(surfaces.sourceSha256!==release.landscapeSourceSha256)throw new Error('Landscape source does not match the room release');
-  const gltf=await loadGrove(base);
   const exterior=gltf.scene;
-  const waterNodes=new Set(environment.water.batchNodes);
-  const preparedMaterials=new WeakSet();
-  exterior.traverse(o=>{
-    if(!o.isMesh)return;o.receiveShadow=true;o.castShadow=!waterNodes.has(o.name);
-    for(const material of Array.isArray(o.material)?o.material:[o.material])if(!preparedMaterials.has(material)){preparedMaterials.add(material);prepareOutdoorMaterial(material);}
-  });
+  const uniforms=makeLight(data);
+  illuminate(exterior,data,uniforms);
+  exterior.add(winterSky(uniforms));
   scene.add(exterior);
   const fog=environment.fogSuggestion;
   scene.background=new THREE.Color(fog?.color||0xa8b4bc);
@@ -43,9 +161,12 @@ export async function createWoodland(scene,release,roomBase){
     for(const indices of surface.triangles)terrain.push(indices.map(i=>vertices[i]));
   }
   const snowfall=createSnowfall(scene,roofs,terrain);
-  const waterNormals=new Set();
-  for(const name of waterNodes){const o=exterior.getObjectByName(name);if(!o)throw new Error('Water batch missing');for(const material of Array.isArray(o.material)?o.material:[o.material])if(material.normalMap)waterNormals.add(material.normalMap);}
-  return {surfaces,exterior,update(dt,time){snowfall.update(dt,time);for(const normal of waterNormals){normal.offset.x=time*.012;normal.offset.y=-time*.018;}}};
+  winterCanopy(exterior,uniforms,snowfall.groundHeight,generator(7828),specimens);
+  return {
+    surfaces,exterior,
+    setDusk(t){uniforms.dusk.value=t;snowfall.setDusk?.(t);},
+    update(dt,time){snowfall.update(dt,time);uniforms.weatherTime.value=time;}
+  };
 }
 // Rebuild compact outdoor geometry in memory. The native index order and
 // embedded foliage textures stay intact. Position error is below 0.25 mm/axis.

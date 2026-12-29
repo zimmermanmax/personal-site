@@ -1,55 +1,323 @@
-// Portable approximation of the native winter coating over retained PBR maps.
-// The underlying texture/UV export is verified separately; this shader is not
-// claimed to reproduce Blender's noise implementation or BSDF mixture exactly.
-const declarations = `
-varying vec3 vSnowPosition;
-varying vec3 vSnowNormal;
-float snowHash(vec3 p) {
-  p = fract(p * 0.1031); p += dot(p, p.yzx + 33.33);
-  return fract((p.x + p.y) * p.z);
-}
-float snowNoise(vec3 p) {
-  vec3 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
-  return mix(mix(mix(snowHash(i),snowHash(i+vec3(1,0,0)),f.x),
-                 mix(snowHash(i+vec3(0,1,0)),snowHash(i+vec3(1,1,0)),f.x),f.y),
-             mix(mix(snowHash(i+vec3(0,0,1)),snowHash(i+vec3(1,0,1)),f.x),
-                 mix(snowHash(i+vec3(0,1,1)),snowHash(i+vec3(1,1,1)),f.x),f.y),f.z);
-}
-float snowFbm(vec3 p) {
-  return (snowNoise(p) + 0.5*snowNoise(p*2.0) + 0.25*snowNoise(p*4.0))/1.75;
-}
+import * as THREE from 'three';
+
+// One sky model for the horizon, air between the trees and mirrored light on
+// the pond. Outdoor lighting is independent of spotlights and lamps indoors.
+const atmosphere = /* glsl */`
+  uniform float dusk, weatherTime;
+  uniform sampler2D weatherNoise;
+  const vec3 sunDir = vec3(.475,.740,-.475);
+  vec3 grain(vec2 p) {return texture2D(weatherNoise,p/256.).rgb;}
+  float haze(vec2 p) {
+    return dot(grain(p),vec3(.58,.31,.11));
+  }
+  vec3 horizon(vec3 dir) {
+    float rim=pow(max(0.,dot(dir,normalize(vec3(1.,.03,-1.)))),6.);
+    return mix(vec3(.94,1.055,1.15)+vec3(.55,.36,.19)*rim,
+               vec3(.101,.138,.209)+vec3(.22,.082,.046)*rim,dusk);
+  }
+  vec3 air(vec3 c, vec3 p) {
+    vec3 path = p-cameraPosition;
+    float dist = length(path);
+    float mist = clamp(.91 - p.y*.042, .25, 1.0);
+    float density = max(0.,dist-2.) * (.0072 + mist*.018);
+    float extinction = min(.97, 1. - exp(-density*density));
+    vec3 scatter = horizon(path / dist) * mix(.42,.84,extinction);
+    return mix(c,scatter,extinction);
+  }
+  vec3 sky(vec3 dir) {
+    float h=max(dir.y,0.);
+    vec2 uv=dir.xz/(h+.165);
+    float n=haze(uv*2.35+vec2(weatherTime*.004,0.));
+    float clouds=smoothstep(.23,.83,.68*n+.32*haze(uv*11.2));
+    float f=smoothstep(-.03,.58,h);
+    vec3 zenith=mix(vec3(.235,.475,.78),vec3(.013,.024,.060),dusk);
+    vec3 diffuse=mix(horizon(dir),zenith,sqrt(f));
+    vec3 overcast=mix(vec3(1.27,1.37,1.47),vec3(.109,.094,.129),dusk);
+    float alignment=max(0.,dot(dir,sunDir));
+    float sunGlow=pow(alignment,9.)*.65 + pow(alignment,132.)*2.5;
+    return mix(diffuse,overcast,clouds*f*.81) +
+           (1.-dusk)*sunGlow*vec3(1.,.89,.72)*(1.45-clouds);
+  }
 `;
 
-export function applySnowMaterial(material) {
-  const role = material.userData?.snowRole;
-  if (!role) return false;
-  if (role === 'pure-snow' || material.userData?.snowTreatment === 'pure-snow-pbr') return false;
-  if (!['dust', 'bank', 'gravel'].includes(role)) throw new Error(`Unknown snow coating ${role}`);
-  const gravel = role === 'gravel', bank = role === 'bank';
-  material.onBeforeCompile = shader => {
-    shader.vertexShader = 'varying vec3 vSnowPosition; varying vec3 vSnowNormal;\n' + shader.vertexShader;
-    shader.vertexShader = shader.vertexShader.replace('#include <defaultnormal_vertex>',
-      '#include <defaultnormal_vertex>\nvSnowNormal = inverseTransformDirection(transformedNormal, viewMatrix);');
-    shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>',
-      '#include <begin_vertex>\nvSnowPosition = (modelMatrix * vec4(transformed,1.0)).xyz;');
-    shader.fragmentShader = declarations + shader.fragmentShader;
-    const factor = `
-      vec3 snowBlenderPosition = vec3(vSnowPosition.x,-vSnowPosition.z,vSnowPosition.y);
-      float retention = clamp((snowFbm(snowBlenderPosition*${gravel ? '1.8' : '3.2'})-0.30)/0.40,0.0,1.0);
-      float snowCover = mix(${gravel ? '0.05,0.68' : '0.55,0.95'},retention);
-      ${gravel ? '' : 'snowCover *= clamp((normalize(vSnowNormal).y-0.25)/0.55,0.0,1.0);'}
-      ${bank ? 'snowCover *= clamp((vSnowPosition.y+0.24)/0.16,0.0,1.0);' : ''}
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.76,0.81,0.86), snowCover);
-    `;
-    shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\n' + factor);
-    shader.fragmentShader = shader.fragmentShader.replace('#include <roughnessmap_fragment>',
-      '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor,0.88,snowCover);');
-    shader.fragmentShader = shader.fragmentShader.replace('#include <metalnessmap_fragment>',
-      '#include <metalnessmap_fragment>\nmetalnessFactor *= 1.0-snowCover;');
-    shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_maps>',
-      '#include <normal_fragment_maps>\nnormal = normalize(mix(normal,nonPerturbedNormal,snowCover));');
+export function winterSky(uniforms) {
+  const mat=new THREE.ShaderMaterial({
+    name:'Winter sky · scattered daylight', side:THREE.BackSide,
+    depthWrite:false, uniforms,
+    vertexShader: /* glsl */`
+      varying vec3 vDir;
+      void main(){
+        vDir=position;
+        vec4 q=projectionMatrix*vec4(mat3(viewMatrix)*position,1.);
+        gl_Position=q.xyww;
+      }`,
+    fragmentShader: atmosphere + /* glsl */`
+      varying vec3 vDir;
+      void main(){
+        vec3 dir=normalize(vDir);
+        gl_FragColor=vec4(sky(dir),1.);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`
+  });
+  const mesh=new THREE.Mesh(new THREE.BoxGeometry(2,2,2),mat);
+  mesh.frustumCulled=false;
+  mesh.renderOrder=900;
+  mesh.name='Winter sky';
+  mesh.raycast=()=>{};
+  return mesh;
+}
+
+const vertexShader = /* glsl */`
+  attribute float lightSample;
+  #ifdef TRANSPLANT
+    attribute float sourcePart;
+    varying float vRole;
+  #endif
+  varying vec2 vLight;
+  varying vec3 vPoint, vNorm;
+  #if defined(EVERGREEN) || defined(BOUGH_SNOW)
+    attribute vec3 sprig;
+    varying vec3 vSprig;
+  #endif
+  #ifdef USE_NORMALMAP
+    varying vec4 vWoodTangent;
+    varying vec2 vCoordinates;
+  #endif
+  void main() {
+    vPoint=(modelMatrix*vec4(position,1.)).xyz;
+    vNorm=normal;
+    #ifdef TRANSPLANT
+      vNorm=mat3(instanceMatrix)*normal;
+      vPoint=(modelMatrix*instanceMatrix*vec4(position,1.)).xyz;
+      vRole=sourcePart;
+    #endif
+    vLight=vec2(mod(lightSample,16.),floor(lightSample/16.))/15.;
+    #if defined(EVERGREEN) || defined(BOUGH_SNOW)
+      vSprig=sprig;
+    #endif
+    #ifdef USE_NORMALMAP
+      vWoodTangent=tangent;
+      vCoordinates=uv;
+    #endif
+    gl_Position=projectionMatrix*viewMatrix*vec4(vPoint,1.);
+  }
+`;
+
+// At grazing angles the pond sees more of the forest. March through the
+// native trees' 20cm occupancy grid, with coarser samples in the distance.
+// This gives real parallax without a second scene render or a static sky map.
+const creek = /* glsl */`
+  uniform highp sampler3D reflectionVolume;
+  vec3 stream(vec3 p, vec3 eye, float exposed) {
+    vec2 flow = weatherTime * vec2(.015,-.011);
+    vec2 w = p.xz;
+    vec2 slope = texture2D(normalMap,w*.53+flow).rg*2.-1.;
+    slope += .42*(texture2D(normalMap,w.yx*.892-flow*.57).gr*2.-1.);
+    vec2 eddy = grain(w*vec2(2.,11.)+flow*34.).rg-.5;
+    vec3 n=normalize(vec3(.20*slope.x+.076*eddy.x,1.,.20*slope.y+.076*eddy.y));
+    vec3 dir=reflect(-eye,n);
+    dir.y=max(.016,dir.y);
+    float transmission=1.;
+    float start = .44 + grain(w*22.).b*.07;
+    for(int i=0;i<44;i++){
+      float stepLength=.19 + .014*float(i);
+      vec3 pt = p + start*dir;
+      vec3 coord=(pt.xzy+vec3(16.,35.,0.))*vec3(1./48.,1./48.,1./19.2);
+      float occupied=textureLod(reflectionVolume,coord,max(0.,.025*float(i)-.3)).r;
+      transmission *= 1.-min(.97,smoothstep(.026,.56,occupied)*stepLength*1.17);
+      start+=stepLength;
+    }
+    float fresnel=.048+.952*pow(clamp(1.-dot(n,eye),0.,1.),4.2);
+    vec3 trees=mix(vec3(.042,.068,.076),vec3(.008,.013,.024),dusk);
+    vec3 mirrored=mix(trees,sky(dir),mix(.09,1.,transmission));
+    vec3 deep=mix(vec3(.022,.051,.049),vec3(.006,.013,.021),dusk);
+    float spark=pow(max(0.,dot(dir,sunDir)),340.);
+    return deep*(.42+.38*exposed)*(1.-fresnel)+mirrored*fresnel+
+           vec3(3.,2.46,1.85)*spark*(1.-dusk);
+  }
+`;
+
+const parameters=/* glsl */`
+  uniform vec3 diffuse;
+  uniform sampler2D shootMask;
+  #ifdef TRANSPLANT
+    varying float vRole;
+  #endif
+  uniform sampler2D woodlandFloor;
+  varying vec3 vPoint, vNorm;
+  varying vec2 vLight;
+  #if defined(EVERGREEN) || defined(BOUGH_SNOW)
+    varying vec3 vSprig;
+  #endif
+  #ifdef USE_NORMALMAP
+    uniform sampler2D normalMap;
+    varying vec4 vWoodTangent;
+    varying vec2 vCoordinates;
+  #endif
+  #ifdef USE_MAP
+    uniform sampler2D map;
+  #endif
+`;
+
+const surface=/* glsl */`
+  void main(){
+    vec3 p=vPoint;
+    vec3 eye=normalize(cameraPosition-p);
+    vec3 n=normalize(vNorm);
+    if(dot(eye,n)<0.) n=-n;
+    vec3 albedo=diffuse;
+    float snow=0., wrap=0., sheen=0.,alpha=1.;
+    vec3 cover=vec3(.76,.811,.87);
+    vec2 sunSky=vLight;
+    #ifdef USE_MAP
+      albedo *= texture2D(map,vCoordinates).rgb;
+      vec3 normalData=texture2D(normalMap,vCoordinates).rgb*2.-1.;
+      vec3 t=normalize(vWoodTangent.xyz), b=cross(n,t)*vWoodTangent.w;
+      vec3 bump=normalize(n+.65*(t*normalData.x+b*normalData.y));
+    #endif
+    #if defined(TERRAIN) || defined(WATER) || defined(VERGE)
+      vec2 uv=(p.xz+vec2(20.,46.))/vec2(64.,90.);
+      vec4 ground=texture2D(woodlandFloor,uv);
+      sunSky=ground.rg;
+    #endif
+    #ifdef WATER
+      vec3 radiance=stream(p,eye,sunSky.x);
+    #else
+      #ifdef TERRAIN
+        vec3 rolling=grain(p.xz*1.63);
+        vec3 granular=grain(p.xz*42.);
+        float drift=.62*rolling.r+.26*rolling.g+.12*granular.r;
+        float weathered = smoothstep(.013,.14,ground.b + (drift-.5)*.062);
+        float beach=smoothstep(-.294,-.16,p.y + .042*(drift-.5));
+        snow=.99 * max(weathered,beach);
+        cover*=.89+.155*drift+.082*(granular.r-.5);
+        n=normalize(mix(n,vec3(0.,1.,0.),.58)+vec3(rolling.gb-.5,0.).xzy*.15+
+                    vec3(granular.rg-.5,0.).xzy*.07);
+        #ifdef GRAVEL
+          float grit=grain(p.xz*92.).r;
+          float t=smoothstep(.015,.19,ground.a);
+          float crust=smoothstep(.29,.73,drift+.3*(granular.r-.5));
+          float tracks=1.-smoothstep(.055,.115,abs(ground.a-.29));
+          snow=1.-t*clamp(.66-.63*crust+.18*tracks+.4*(grit-.5),.03,.98);
+          albedo*=vec3(.55,.54,.52)*(.38+grit);
+        #endif
+        #ifdef BANK
+          albedo*=.71;
+          n=normalize(mix(bump,n,snow));
+        #endif
+        float grounded=smoothstep(.28,.71,sunSky.y);
+        sunSky*=.49+.51*grounded;
+        sheen=.014*snow;
+      #endif
+      #ifdef STONE
+        vec3 grit=grain(p.xz*29.+vec2(p.y*14.,-p.y*26.));
+        n=normalize(n+(grit-.5)*.26);
+        albedo*=.65+.52*grit.r;
+        snow=.98*smoothstep(.23,.69,n.y+(grit.g-.5)*.31)*smoothstep(-.237,-.106,p.y);
+        sheen=.055*(1.-snow);
+      #endif
+      #ifdef PAVING
+        vec3 grit=grain(p.xz*39.+p.y);
+        albedo*=.78+.43*grit;
+        snow=.175*step(.8,n.y)*smoothstep(.38,.57,grit.g);
+      #endif
+      #if defined(BARK) || defined(BIRCH)
+        vec2 bark=vec2(.73*p.x+.67*p.z,p.y);
+        float fleck=haze(bark*vec2(39.,5.));
+        float moisture=haze(bark*1.35);
+        #ifdef BIRCH
+          float fluting=haze(bark*vec2(4.,103.));
+          float scars=1.-.77*smoothstep(.64,.8,fluting+.12*(fleck-.5));
+          albedo*=scars*(.63+moisture*.74);
+        #else
+          albedo*=vec3(1.14,1.16,1.23)*(.50+.89*fleck+.36*moisture);
+          n=bump;
+        #endif
+        float rim=smoothstep(.29,.77,normalize(vNorm).y+.39*(moisture-.5));
+        snow=rim*smoothstep(.26,.65,.4*fleck+.6*moisture);
+        snow=max(snow,.64*(1.-smoothstep(-.107,.115,p.y+.24*(moisture-.5))));
+        albedo*=.73+.27*smoothstep(-.10,.69,p.y);
+        wrap=.06;
+      #endif
+      #ifdef EVERGREEN
+        // Each original triangular spray gets a stem with a comb of narrow
+        // side shoots. Smooth long-distance coverage avoids needle shimmer.
+        float y=vSprig.y;
+        vec2 st=vec2(vSprig.z>.5?vSprig.x:1.-vSprig.x,y);
+        st.y+=.027*(vSprig.z-.5);
+        float mask=texture2D(shootMask,st).r;
+        float aa=smoothstep(.018,.15,fwidth(y));
+        float coverage=smoothstep(.22-.12*aa,.68-.29*aa,mask);
+        if(coverage<.13)discard;
+        alpha=coverage;
+        float tip=1.-smoothstep(.75,1.,y);
+        float shade=.69+.64*vSprig.z;
+        albedo*=shade*vec3(.92,1.09,1.06)*(.70+.49*coverage);
+        float frost=haze(p.xz*4.1+vec2(.8,-.75)*p.y);
+        float pockets=frost+.17*(vSprig.z-.5)+.13*abs(n.y);
+        snow=.84*smoothstep(.689,.82,pockets)*(.61+.39*tip);
+        wrap=.39;
+      #endif
+      #ifdef BOUGH_SNOW
+        float mask=texture2D(shootMask,vSprig.xy).r;
+        alpha=smoothstep(.065,.45,mask);
+        if(alpha<.12)discard;
+        float crystal=haze(p.xz*10.+p.y);
+        snow=.83+.17*crystal;
+        cover*=.68+.41*crystal;
+        wrap=.32;
+      #endif
+      #ifdef VERGE
+        wrap=.26;
+        albedo*=.53+.65*haze(p.xz*4.+p.y);
+      #endif
+      #ifdef DISTANT
+        albedo*=.72+.36*haze(p.xz*.74);
+        wrap=.25;
+      #endif
+      #ifdef TRANSPLANT
+        float branch=haze(p.xz*5.+p.y*1.8);
+        wrap=.3;
+        albedo=vec3(.083,.052,.031);
+        if(vRole>1.5)albedo=vec3(.042,.075,.048)*(.46+vRole*.14);
+        if(vRole>4.5)snow=.95;
+        if(vRole>5.5){snow=0.;albedo=vec3(.315,.274,.208);}
+        albedo*=.68+.65*branch;
+      #endif
+      #ifdef DRIFT
+        snow=1.;
+        cover*=.91+.11*grain(p.xz*8.).r;
+        n=normalize(mix(normalize(vNorm),vec3(0.,1.,0.),.61));
+      #endif
+      albedo=mix(albedo,cover,snow);
+      float exposed=sunSky.x;
+      float visible=clamp(sunSky.y,0.,1.);
+      float cosSun=max(0.,(dot(n,sunDir)+wrap)/(1.+wrap));
+      float up=n.y*.5+.5;
+      vec3 ambient=mix(vec3(.155,.146,.140),vec3(.325,.443,.633),up);
+      vec3 cloudy=mix(vec3(.021,.026,.046),vec3(.088,.128,.208),up);
+      vec3 bounce=mix(ambient,cloudy,dusk)*(.25+.75*visible);
+      vec3 sunlight=vec3(1.25,1.092,.806)*exposed*cosSun;
+      vec3 direct=mix(sunlight,sunlight*.013,dusk);
+      vec3 radiance=albedo*(bounce+direct);
+      radiance+=vec3(.97,.91,.83)*sheen*exposed*pow(max(0.,dot(normalize(sunDir+eye),n)),12.);
+    #endif
+    gl_FragColor=vec4(air(radiance,p),alpha);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }
+`;
+
+export function applySnowMaterial(material, uniforms, type) {
+  const features=type.split(' ').map(k=>'#define '+k+'\n').join('');
+  const fragment=features+atmosphere+parameters+(type==='WATER'?creek:'')+surface;
+  material.alphaToCoverage=type==='EVERGREEN'||type==='BOUGH_SNOW';
+  material.onBeforeCompile=shader=>{
+    Object.assign(shader.uniforms,uniforms);
+    shader.vertexShader=features+vertexShader;
+    shader.fragmentShader=fragment;
   };
-  material.customProgramCacheKey = () => `woodland-snow-v15-${role}`;
-  material.needsUpdate = true;
-  return true;
+  material.customProgramCacheKey=()=> 'winter-woodland-v28-'+type;
+  material.needsUpdate=true;
 }

@@ -1,3 +1,4 @@
+import {angles} from './shelf-angles.js';
 import {createHeightSampler} from './height-sampler.js';
 export const EYE=1.65, RADIUS=.18;
 const BODY=1.83, STEP=.22, clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
@@ -17,7 +18,7 @@ export const places={
   upstairsReading:{position:[3.3075735569000244, 1.707573652267456, 4.349999904632568],look:[6.136000633239746, 4.5360002517700195, 4.170000076293945],seated:true},
   chess:{position:[3.55,6.6,EYE],look:[2.65,6.95,.7]},
 };
-export const LADDER={minY:2.4,maxY:7.65,initialY:7.51};
+export const LADDER={minY:2.4,maxY:7.65,initialY:null,boarding:6.18};
 let ladderY=LADDER.initialY, motion=null, outdoor=()=>null, dynamics=[];
 const furniture=[
   [3.91,4.09,1.66,1.84],[7.06,7.24,1.66,1.84],
@@ -71,19 +72,42 @@ export function configureNavigation(mechanisms,surfaces){
   if(!triangles.length)throw new Error('Outdoor walking surfaces are missing');
   outdoor=createHeightSampler(triangles);refreshMechanisms();
 }
-export function setLadderY(y){ladderY=clamp(y,LADDER.minY,LADDER.maxY);return ladderY;}
+export function setLadderY(y){ladderY=y===LADDER.initialY?y:clamp(y,LADDER.minY,LADDER.maxY);return ladderY;}
 export function getLadderY(){return ladderY;}
 export function shelfAccess(slot){return slot.access||((slot.wall==='West'&&-slot.p[2]>1.85&&slot.p[1]>2.1)?'ladder':slot.p[1]>=3.2?'gallery':'ground');}
 export function ladderView(y,eyeHeight=4.75){
-  y=clamp(y,LADDER.minY,LADDER.maxY);const eye=clamp(eyeHeight,2.4,5.7),z=eye-EYE;
-  return {x:1.55-(z-.09)/5.74*1.08+.22,y,z};
+  y=clamp(y,LADDER.minY,LADDER.maxY);const eye=clamp(eyeHeight,2.4,5.88),z=eye-EYE;
+  // At the short return lean inside the gallery guard.
+  let x=1.55-(z-.09)/5.74*1.08+.22;
+  if(y<3.14&&eye>2.8)x=Math.min(x,1.128);
+  return {x,y,z};
 }
 export function shelfView(slot){
+  const view=regularView(slot),correction=angles[slot.bookId];
+  if(correction){
+    if(view.ladder)view.feet=ladderView(correction[0],correction[2]);
+    else view.feet.y=correction[0];
+  }
+  return view;
+}
+export function readingAngle(slot,feet){
+  const correction=angles[slot.bookId];
+  const eye=correction?correction.slice(1,4):[feet.x,feet.z+EYE,-feet.y];
+  const target=slot.p.slice();
+  // Look at the exposed spine, avoiding parallax into the next book.
+  if(slot.access==='ladder'||slot.access==='gallery'){
+    if(slot.wall==='West')target[0]+=.498*slot.d[0];
+    else target[2]-=.498*slot.d[2];
+  }
+  return {eye,target:correction?correction.slice(4):target};
+}
+export function regularView(slot){
+
   const [x,h,z]=slot.p,access=shelfAccess(slot),y=-z;
   if(access==='desk')return {feet:{x:3.59,y:2.54,z:0},ladder:false};
   if(slot.wall==='West'){
     if(access==='ladder')return {feet:ladderView(y,h+.1),ladder:true};
-    return {feet:{x:access==='ground'&&Math.abs(y-ladderY)<.6?2.02:1.45,y:clamp(y,.8,access==='gallery'?1.55:7.9),z:access==='gallery'?3.2:0},ladder:false};
+    return {feet:{x:1.45,y:clamp(y,.8,access==='gallery'?1.55:7.9),z:access==='gallery'?3.2:0},ladder:false};
   }
   return {feet:{x:clamp(x,.8,8.6),y:1.15,z:access==='gallery'?3.2:0},ladder:false};
 }
@@ -102,7 +126,7 @@ function outsideHeight(x,y){
   }
   return z;
 }
-export function floorAt(x,y,previous=0){
+export function floorAt(x,y,previous=0,stowed=ladderY===LADDER.initialY){
   if(dynamicBlocked(x,y,previous)||guardBlocked(x,y,previous))return null;
   if(previous>2.82){
     if(upstairsFurniture.some(a=>rect(x,y,a)))return null;
@@ -140,7 +164,7 @@ export function floorAt(x,y,previous=0){
   if(Math.hypot(Math.max(a-.39,0),Math.max(b-.38,0))<.105+RADIUS)return null;
   if(Math.hypot(x-3.15,y-3.022)<.215+RADIUS)return null;
   if(Math.hypot(x-3.75,y-5.2)<.59)return null;
-  if(x>.48&&x<1.84&&Math.abs(y-ladderY)<.59)return null;
+  if(!stowed&&x>.48&&x<1.84&&Math.abs(y-ladderY)<.59)return null;
   return 0;
 }
 export function stepPosition(pos,dx,dy){
@@ -151,7 +175,7 @@ export function stepPosition(pos,dx,dy){
   }
   return next;
 }
-export function validStandpoint(feet){const h=floorAt(feet.x,feet.y,feet.z);return h!==null&&Math.abs(h-feet.z)<=STEP;}
+export function validStandpoint(feet,stowed){const h=floorAt(feet.x,feet.y,feet.z,stowed);return h!==null&&Math.abs(h-feet.z)<=STEP;}
 export function mechanismClear(key,feet){
   if(key==='secret')return false; // Retained export group is now a fixed bookcase.
   if(key==='foyer')return feet.z>=2.48||!rect(feet.x,feet.y,[4.205,5.435,-2.983,-1.84]);
@@ -159,7 +183,7 @@ export function mechanismClear(key,feet){
   return true;
 }
 export function ladderClear(from,to,feet){
-  return !rect(feet.x,feet.y,[.42,1.65,Math.min(from,to)-.41,Math.max(from,to)+.41]);
+  return !rect(feet.x,feet.y,[.42,1.65,Math.min(from??to,to)-.41,Math.max(from??to,to)+.41]);
 }
 
 // Plan a walk using the exact floor, stair, guard, door and furniture tests used

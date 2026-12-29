@@ -1,18 +1,22 @@
 // The catalogue stays untouched. Measured poses and the set-back of every piece
 // come from the held library scene. Paint is indexed by ID, never by title.
 import * as THREE from 'three';
-import { PRESS } from './binding-index.js';
+import { enrich, caseAttributes, jacketGeometry, profile } from './binding-tools.js';
+import { PRESS, DESK_UV } from './binding-index.js';
 
 const ASSETS='./assets/bindings-v28/';
 const ORIGINAL='./assets/book-realism-v25/shelf/';
 const LOADER=new THREE.TextureLoader();
 const loaded=new Map();
-const lowMemory=typeof matchMedia==='function' && (matchMedia('(max-width: 760px)').matches || navigator.deviceMemory<=4);
+export const lowMemory=typeof matchMedia==='function' && (matchMedia('(max-width: 760px)').matches || navigator.deviceMemory<=4);
 const up=new THREE.Vector3(0,1,0);
 const west=new THREE.Quaternion().setFromAxisAngle(up,-Math.PI/2);
 const identity=new THREE.Quaternion();
 const white=new THREE.Color(1,1,1);
-function pressURL(name){return ASSETS+name+'.webp?v=28'+(name==='stamps'?'b':'');}
+function pressURL(name){
+  if(name==='desk')return './assets/bindings-v29/desk.webp?v=29';
+  return ASSETS+name+'.webp?v=28'+(name==='stamps'?'b':'');
+}
 
 export function stock(id){
   const [hex,rise,setback,finish,spine,fore,rear]=PRESS[id];
@@ -90,12 +94,13 @@ function pressMaterial(map,spine){
       roughnessFactor-=.12*smoothstep(.40,.82,dot(diffuseColor.rgb,vec3(.213,.715,.072))); `);
   };
   mat.customProgramCacheKey=()=>spine?'folded-press-28':'board-press-28';
-  return mat;
+  return enrich(mat,{spine});
 }
 export function finishRoughness(finish){return [.6,.72,.83,.555][finish];}
 function instancePrint(g,records){
   const uv=new Float32Array(records.length*4),rough=new Float32Array(records.length);
   records.forEach(({rect,finish},i)=>{uv.set(rect,i*4);rough[i]=finishRoughness(finish);});
+  caseAttributes(g,records);
   g.setAttribute('pressRect',new THREE.InstancedBufferAttribute(uv,4));
   g.setAttribute('pressFinish',new THREE.InstancedBufferAttribute(rough,1));
 }
@@ -129,7 +134,7 @@ export function foldedSpine(fine=false){
 }
 export function crownHeight(print){return print.rise+[.00068,.00091,.00124,.00134][print.finish];}
 export function createSpines(items){
-  const g=foldedSpine(),spec=items.map(s=>({rect:preview('spines',s.print.spine),finish:s.print.finish}));
+  const g=foldedSpine(),spec=items.map(s=>({s,rect:preview('spines',s.print.spine),finish:s.print.finish}));
   instancePrint(g,spec);
   const material=pressMaterial(null,true),spines=new THREE.InstancedMesh(g,material,items.length);
   spines.name='Individual pressed spines';
@@ -138,7 +143,7 @@ export function createSpines(items){
   items.forEach((s,i)=>{
     q.copy(s.pose).multiply(normal);
     p.set(0,0,-s.depth/2+.000205).applyQuaternion(s.pose).add(new THREE.Vector3().fromArray(s.p));
-    scale.set(s.width-.00017,s.height-.000055,crownHeight(s.print));
+    scale.set(s.width-.00017,s.height-.000055,s.print.rise+(profile(s)[1]+profile(s)[3])*.000001);
     spines.setMatrixAt(i,m.compose(p,q,scale));spines.setColorAt(i,new THREE.Color(s.print.color));
   });
   const ready=loadSheet('spines').then(map=>{
@@ -152,19 +157,19 @@ export function createFaces(scene,items,spineReady){
   const batches=[],byId=new Map(items.map(s=>[s.bookId,s]));
   function batch(name,map,records){
     if(!records.length)return;
-    const g=new THREE.PlaneGeometry(1,1),rest=[],material=pressMaterial(map,false);
+    const g=jacketGeometry(),rest=[],material=pressMaterial(map,false);
     instancePrint(g,records);
     const mesh=new THREE.InstancedMesh(g,material,records.length);
     mesh.name=name;mesh.receiveShadow=true;
     const board=new THREE.Object3D(),rotate=new THREE.Quaternion();
     records.forEach(({s,front,stamp},index)=>{
-      const sign=front?-1:1,seal=stamp&&!front;
+      const sign=front?-1:1;
       // Three local X is the stack, Y the head, -Z the spine.
-      board.position.set(sign*(s.width/2+.000065),seal?-.295*s.height:0,0).applyQuaternion(s.pose);
+      board.position.set(sign*(s.width/2-.000014),0,0).applyQuaternion(s.pose);
       board.position.add(new THREE.Vector3().fromArray(s.p));
       board.quaternion.copy(s.pose).multiply(rotate.setFromAxisAngle(up,sign*Math.PI/2));
-      const hem=stamp?.0011:0;
-      board.scale.set(seal?.026:s.depth-hem,seal?.026:s.height-hem,1);
+      if(!front)board.rotateZ(Math.PI);
+      board.scale.set(s.depth,s.height,1);
       board.updateMatrix();mesh.setMatrixAt(index,board.matrix);
       rest.push({bookId:s.bookId,index,matrix:board.matrix.clone()});
     });
@@ -174,11 +179,16 @@ export function createFaces(scene,items,spineReady){
     if(!r.ok)throw new Error('Original face manifest unavailable');
     return r.json();
   }).then(manifest=>Promise.all(manifest.pages.map(async(page,j)=>{
-    const records=manifest.faces.filter(f=>f.page===j&&byId.has(f.bookId)).map(f=>{
+    const pageFaces=manifest.faces.filter(f=>f.page===j&&byId.has(f.bookId));
+    let largeDesk=null;
+    if(!lowMemory&&page.scope==='desk'&&pageFaces.every(f=>DESK_UV[f.bookId+'/'+f.role])){
+      largeDesk=await loadSheet('desk').catch(()=>null);
+    }
+    const records=pageFaces.map(f=>{
       const s=byId.get(f.bookId);
-      return {s,rect:f.uv,front:f.role==='front',finish:s.print.finish,stamp:false};
+      return {s,rect:largeDesk?DESK_UV[f.bookId+'/'+f.role]:f.uv,front:f.role==='front',finish:s.print.finish,stamp:false};
     });
-    batch('Book front and back faces '+j,await loadSheet('art'+j,ORIGINAL+page.file),records);
+    batch('Book front and back faces '+j,largeDesk||await loadSheet('art'+j,ORIGINAL+page.file),records);
   })));
   async function decorative(front){
     const key=front?'fore':'rear',role=front?'covers':'stamps';
