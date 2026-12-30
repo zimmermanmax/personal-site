@@ -149,25 +149,36 @@ vec4 traceReflection(){
  float facing=-dot(up,incident);
  if(facing<.085)return vec4(0.);
  vec3 ray=reflect(incident,up);
- vec3 side=normalize(cross(up,ray)+vec3(.000001,0.,0.));
- // Project most of the material lobe into the source mip. Integrate
- // a much smaller aperture at the receiver to retain occlusion. Pair
- // opposite rays at each of the four phases and allow only a smooth
- // world-space rotation, so camera travel cannot reroll the pattern.
- vec2 parity=mod(floor(gl_FragCoord.xy),2.);
- float quarter=2.*parity.x+parity.y+quality.x;
- float turn=.125+.25*mod(quarter,4.);
- float phase=1.570796327*quarter+.57*sin(dot(w.xz,vec2(2.57,1.856)));
- vec3 arc=cos(phase)*side+sin(phase)*cross(side,ray);
- ray=normalize(ray+.098*finish.y*arc);
+ // A walk follows the physical centre of the lobe. The four still
+ // exposures also integrate the small aperture at contact. A phase
+ // tied to the walking pixel grid would steer a glint during a pan.
+ float turn=.5;
+ if(quality.x>=0.){
+  vec3 side=normalize(cross(up,ray)+vec3(.000001,0.,0.));
+  // Project most of the material lobe into the source mip. Integrate
+  // a much smaller aperture at the receiver to retain occlusion. Pair
+  // opposite rays at each of the four phases and allow only a smooth
+  // world-space rotation, so camera travel cannot reroll the pattern.
+  vec2 parity=mod(floor(gl_FragCoord.xy),2.);
+  float quarter=2.*parity.x+parity.y+quality.x;
+  turn=.125+.25*mod(quarter,4.);
+  float phase=1.570796327*quarter+.57*sin(dot(w.xz,vec2(2.57,1.856)));
+  vec3 arc=cos(phase)*side+sin(phase)*cross(side,ray);
+  ray=normalize(ray+.098*finish.y*arc);
+ }
  vec3 d=axes*ray;
  if(d.y<.039)return vec4(0.);
  // Exact perspective projection as a function of metres along the ray.
  // Restrict it to the visible frustum before taking any depth samples.
  vec2 slope=(ray.xy+ray.z*p.xy/z)/(2.*lens);
  vec2 margin=mix(uv,1.-uv,step(vec2(0.),slope));
- vec2 rate=abs(slope)/max(margin,.5*px);
- float limit=min(9.6,(z-plane.x)/max(.001,ray.z+max(rate.x,rate.y)));
+ // A ray hits the near plane at (z-near)/ray.z. The projected
+ // screen edge instead uses z, since the division is by camera
+ // depth. Mixing the two clips a close glint before its edge fade.
+ vec2 rate=abs(slope)/max(margin-.5*px,.5*px);
+ float screenEnd=z/max(.0001,ray.z+max(rate.x,rate.y));
+ float lensEnd=ray.z>0.?(z-plane.x)/ray.z:9.6;
+ float limit=min(9.6,min(screenEnd,lensEnd));
  bool aperture=false;
  // The glass is transparent and has no depth of its own. At a window,
  // sample the visible trees or sky at the pane if no solid came first.
@@ -195,33 +206,50 @@ vec4 traceReflection(){
  if(limit<start)return vec4(0.);
  // Preserve the same ray, lobe, origin, range, and energy at every
  // tier. Only the number of depth evaluations tracks GPU headroom.
- int steps=quality.y>2.5?31:(quality.y>1.5?21:12);
- float lo=0.,hi=0.;
+ // Keep cubic sample distances fixed during a walk. Clip at the
+ // measured endpoint so the ray keeps sampling the same surfaces
+ // as a lamp or a book crosses the edge of the image.
+ bool fixedRange=quality.x<0.;
+ int steps=quality.y>2.5?31:(quality.y>1.5?(fixedRange?29:21):(fixedRange?17:12));
+ float reach=fixedRange?9.6:limit;
+ float lo=0.,hi=0.,beforeGap=-1.;
  bool solid=false;
  for(int i=0;i<32;i++){
-  if(i>=steps)break;
+  if(i>=steps||hi>=limit)break;
   // A cubic distribution resolves the contact end of the ray first.
   float f=i+1==steps?1.:(float(i)+.34+.52*turn)/float(steps);
-  hi=mix(start,limit,f*f*f);
+  hi=min(limit,mix(start,reach,f*f*f));
   float rz=z-ray.z*hi;
   vec2 atRay=uv+slope*hi/rz;
-  if(separation(atRay,rz,up,p)>.00024+.12*metres){solid=true;break;}
-  lo=hi;
+  float gapAtStep=separation(atRay,rz,up,p);
+  if(gapAtStep>.00024+.12*metres){solid=true;break;}
+  lo=hi;beforeGap=gapAtStep;
  }
  float confidence=1.;
  if(solid){
   for(int j=0;j<5;j++){
    if(quality.y<1.5&&j==4)break;
    float t=.5*(lo+hi),rz=z-ray.z*t;
-   if(separation(uv+slope*t/rz,rz,up,p)>0.)hi=t;
-   else lo=t;
+   float gapAtStep=separation(uv+slope*t/rz,rz,up,p);
+   if(gapAtStep>0.)hi=t;
+   else {lo=t;beforeGap=gapAtStep;}
   }
   // A large residual is a foreground silhouette, not the far side of
   // the object. Keep the captured room reflection there.
   float rz=z-ray.z*hi;
-  float gap=abs(rz-sceneZ(uv+slope*hi/rz));
+  float surfaceDepth=sceneZ(uv+slope*hi/rz);
+  float gap=abs(rz-surfaceDepth);
   float thick=.0038+2.4*metres+.004*hi+(hi-lo)*abs(ray.z);
   confidence=1.-smoothstep(.48*thick,thick,gap);
+  // For a planar hit the ray depth divided by sampled surface
+  // depth minus one is affine in ray distance. Fit its zero inside
+  // the final bracket. Keep the original test at foreground edges.
+  if(beforeGap<0.&&beforeGap> -min(.99,thick)&&rz>surfaceDepth){
+   float a=-beforeGap/max(plane.x,z-ray.z*lo-beforeGap);
+   float b=gap/max(plane.x,surfaceDepth);
+   float clean=confidence*(1.-smoothstep(.48*thick,thick,-beforeGap));
+   hi-=(hi-lo)*clean*b/max(.0000001,a+b);
+  }
  }else if(!aperture)return vec4(0.);
  vec2 hit=uv+slope*hi/(z-ray.z*hi);
  vec2 edge=min(hit,1.-hit);
@@ -384,7 +412,20 @@ vec3 plankLight(vec3 c,vec3 direct,float depth){
   vec3 relative=abs(c-past.rgb)/(.029+c+abs(past.rgb));
   float shiftLight=max(relative.r,max(relative.g,relative.b));
   if(woodland && shiftLight>.59)keep*=1.-.14*uncertain;
-  keep*=1.-(woodland?.127:.72)*smoothstep(.13,.65,shiftLight);
+  float opticalChange=woodland?.127:.72;
+  if(!woodland&&shiftLight>.13){
+   // Turning in place does not change a world point's reflection ray.
+   // Compare the depth-tested point with the same direction at infinity.
+   // Allow a bright, spatially resolved glint a longer memory only when
+   // the change in direction is smaller than a source pixel.
+   vec4 origin=reproject[3];
+   vec2 turn=.5+.5*(prev.xy-origin.xy)/max(.001,prev.w-origin.w);
+   vec2 parallax=(uv-turn)/px;
+   float overlap=1.-smoothstep(.04,1.,dot(parallax,parallax));
+   float range=dot(hi-lo,vec3(.2126,.7152,.0722));
+   opticalChange-=.43*overlap*smoothstep(.048,.241,range);
+  }
+  keep*=1.-opticalChange*smoothstep(.13,.65,shiftLight);
   keep*=woodland?mix(.878,.462,smoothstep(9.,48.,motion)):mix(.742,.373,smoothstep(1.,54.,motion));
   keep=min(woodland?.923:.86,keep*(.974+.42*offCentre));
   keep*=(1.-.08*uncertain)*(1.-smoothstep(64.,145.,motion));
@@ -719,7 +760,7 @@ function pipeline(renderer,scale,refine,traceable,motion,stop){
    p[8]+=offset[0]*jitter*px.x;p[9]+=offset[1]*jitter*px.y;
    camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
   }
-  shift.set(p[8],p[9]);surface.quality.set(still?k:motion?phase:0,detail);
+  shift.set(p[8],p[9]);surface.quality.set(still?k:motion?-1:0,detail);
   if(motion&&!still){
    for(const f of motion)if(f.width!==size.x||f.height!==size.y){
     f.setSize(size.x,size.y);valid=false;

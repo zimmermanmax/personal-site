@@ -4,7 +4,7 @@ import { stampLight } from './book-light.js';
 // In the reader the front faces the camera and the spine sits on its left.
 import * as THREE from 'three';
 import { paintBookBack, createShelfPaperMaterial } from './book-finish.js';
-import { enrich, grain, nativeFold, handDetails, nativeCordMaterial, jacketGeometry, cutLeaves, wrap, shelfLight, handLight } from './binding-tools.js';
+import { enrich, grain, nativeFold, handDetails, nativeCordMaterial, cordDye, threadPitch, liningDepth, jacketGeometry, cutLeaves, wrap, shelfLight, handLight } from './binding-tools.js';
 import { stock, finishRoughness, signatures, boardGeometry, detailTile } from './shelf-press.js';
 
 const loader=new THREE.TextureLoader();
@@ -27,13 +27,51 @@ function boardUV(g){
   }
   g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));return g;
 }
-function cordUV(g){
-  const {position:p}=g.attributes,uv=[];
+// The packed native bands run along Z. Read each cross-section separately
+// so an arched band and a straight band wind like the matching shelf yarn.
+// Only the angular seam and the cut ends need separate texture coordinates.
+function cordUV(g,s){
+  const {position:p,normal:n}=g.attributes,indices=g.index.array;
+  const pos=Array.from(p.array),norm=Array.from(n.array),uv=[],rings=new Map(),seam=new Map(),caps=new Map();
+  let lo=Infinity,hi=-Infinity;
+  const ringAt=i=>rings.get(Math.sign(p.getY(i))*(1+p.getZ(i)));
   for(let i=0;i<p.count;i++){
-    const u=(p.getZ(i)+.3)/.0022;
-    uv.push(.13*p.getY(i),u);
+    const x=p.getX(i),y=p.getY(i),z=p.getZ(i),key=Math.sign(y)*(1+z);
+    lo=Math.min(lo,z);hi=Math.max(hi,z);
+    if(!rings.has(key))rings.set(key,{x:0,y:0,points:new Set()});
+    const ring=rings.get(key),point=x+','+y;
+    if(!ring.points.has(point)){ring.x+=x;ring.y+=y;ring.points.add(point);}
   }
-  g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));return g;
+  for(const r of rings.values()){r.x/=r.points.size;r.y/=r.points.size;}
+  const pitch=threadPitch(s);
+  for(let i=0;i<p.count;i++){
+    const r=ringAt(i);
+    let u=Math.atan2(p.getY(i)-r.y,p.getX(i)-r.x)/(2*Math.PI);
+    if(Math.abs(u)<.003)u=0;
+    uv.push(u<0?u+1:u,pitch*(p.getZ(i)-lo)/(hi-lo));
+  }
+  const alias=(map,i,u,v)=>{
+    if(map.has(i))return map.get(i);
+    const j=pos.length/3;map.set(i,j);
+    pos.push(p.getX(i),p.getY(i),p.getZ(i));
+    norm.push(n.getX(i),n.getY(i),n.getZ(i));uv.push(u,v);
+    return j;
+  };
+  for(let k=0;k<indices.length;k+=3){
+    const a=indices[k],b=indices[k+1],c=indices[k+2];
+    const cap=p.getZ(a)===p.getZ(b)&&p.getZ(a)===p.getZ(c);
+    const x=uv[2*a],y=uv[2*b],z=uv[2*c];
+    if(!cap&&Math.max(x,y,z)-Math.min(x,y,z)<.5)continue;
+    for(let j=k;j<k+3;j++){
+      const i=indices[j],r=ringAt(i);
+      if(cap)indices[j]=alias(caps,i,(p.getX(i)-r.x)/.0022,(p.getY(i)-r.y)/.0022);
+      else if(uv[2*i]<.5)indices[j]=alias(seam,i,uv[2*i]+1,uv[2*i+1]);
+    }
+  }
+  g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+  g.setAttribute('normal',new THREE.Float32BufferAttribute(norm,3));
+  g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+  return g;
 }
 function unpack(value){
   const binary=atob(value),data=new Uint8Array(binary.length);
@@ -126,7 +164,7 @@ export function heldBook(book,slot){
   const surface={roughness,bumpMap:grain(finish),bumpScale:[.00017,.00021,.00039,.00031][finish],roughnessMap:grain(finish)};
   const leather=material({...surface,color}),paper=stockMaterial();
   materials.add(paper);
-  const cords=nativeCordMaterial();materials.add(cords);
+  const cords=nativeCordMaterial(copy);materials.add(cords);
   const fittings=handDetails(binding,copy);
   for(const mat of [leather,paper,cords])handLight(mat,false,copy.frame);
   binding.traverse(obj=>{if(obj.isMesh)handLight(obj.material,false,copy.frame);});
@@ -142,7 +180,7 @@ export function heldBook(book,slot){
       }
       boardUV(g);
     }
-    if(part===3)cordUV(g);
+    if(part===3)cordUV(g,copy);
     return attach(body,g,mats[part],names[part]);
   };
   // Immediate physical model also serves the two cases outside the v27 pass.
@@ -151,7 +189,7 @@ export function heldBook(book,slot){
     g.scale(board,h,d);g.rotateY(-Math.PI/2);g.translate(0,0,sign*(w-board)/2);
     piece(g,0);
   }
-  piece(new THREE.BoxGeometry(.00628,h,w-2*board).translate(-(d-.00628)/2,0,0),0);
+  piece(new THREE.BoxGeometry(liningDepth,h,w-2*board).translate(-(d-liningDepth)/2,0,0),0);
   piece(cutLeaves(copy),1);
   const rolled=nativeFold(copy);
   rolled.rotateY(-Math.PI/2);piece(rolled,2);
@@ -289,14 +327,15 @@ export async function deskPress(scene,items,spines,spineReady){
     for(const [j,{s,index}] of desk.entries()){
       const g=parts[j][part];
       if(!g)continue;
-      if(part===3)cordUV(g);
+      if(part===3)cordUV(g,s);
+      const cotton=part===3?cordDye(s):null;
       const a=g.attributes,base=position.length/3;
       const q=s.pose.clone().multiply(unframe),center=new THREE.Vector3().fromArray(s.p);
       for(let k=0;k<a.position.count;k++){
         position.push(...v.fromBufferAttribute(a.position,k).applyQuaternion(q).add(center));
         normal.push(...v.fromBufferAttribute(a.normal,k).applyQuaternion(q).normalize());
         if(part===2)color.push(...v.fromBufferAttribute(a.color,k));
-        else uv.push(a.uv.getX(k),a.uv.getY(k));
+        else {color.push(cotton.r,cotton.g,cotton.b);uv.push(a.uv.getX(k),a.uv.getY(k));}
         if(part===2)uv.push(rect.getX(index)+rect.getZ(index)*a.uv.getX(k),rect.getY(index)+rect.getW(index)*a.uv.getY(k));
       }
       for(const k of g.index.array)indices.push(base+k);
@@ -306,7 +345,7 @@ export async function deskPress(scene,items,spines,spineReady){
     const g=new THREE.BufferGeometry();
     g.setAttribute('position',new THREE.Float32BufferAttribute(position,3));
     g.setAttribute('normal',new THREE.Float32BufferAttribute(normal,3));
-    if(part===2)g.setAttribute('color',new THREE.Float32BufferAttribute(color,3));
+    g.setAttribute('color',new THREE.Float32BufferAttribute(color,3));
     g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
     g.setIndex(indices);
     stampLight(g,ranges,items);

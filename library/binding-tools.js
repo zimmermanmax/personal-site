@@ -5,6 +5,9 @@ import * as THREE from 'three';
 import { PROFILES } from './binding-index.js';
 
 export const wrap=.00038;
+// Match the inner edge of every packed case. The cut block tucks into
+// this lining, leaving the headbands and the small adhesive seam exposed.
+export const liningDepth=.005;
 export const profile=s=>PROFILES[s.print.spine];
 const openSide=[-1,-.12];
 const gauss=x=>Math.exp(-x*x);
@@ -339,12 +342,15 @@ function turnIn(pos,uv,faces,cols,rows,width,height,board){
   for(let y=1;y<rows;y++)rim.push(y*cols+cols-1);
   for(let x=cols-2;x>=0;x--)rim.push((rows-1)*cols+x);
   for(let y=rows-2;y>0;y--)rim.push(y*cols);
+  // Keep a small overlap with the pastedown, including on the tallest and
+  // widest formats. This affects only the last ring on the inside board.
+  const tuck=Math.max(.00167,.005*height+.00005,.007*width+.00005);
   let previous=rim;
   for(const [lip,drop,path] of [
     [.000046,.000369,.000101],[.000068,.000505,.000239],
     [.000068,board-.00018,board-.00045],[.000046,board-.000053,board-.00032],
     [0,board+.000023,board-.00023],[-.000139,board+.000052,board-.000088],
-    [-.00167,board+.000026,board+.00144]
+    [-tuck,board+.000026,board+tuck-.00023]
   ]){
     const next=rim.map(k=>{
       const x=uv[2*k]-.5,y=uv[2*k+1]-.5;
@@ -374,7 +380,11 @@ export function jacketGeometry(fine=false,width=.175,height=.27,board=.0025){
     pos.push(u-.5,v-.5,-(1-roll)*(fine?.00028:wrap+.000075)+roll*(swell-joint));
     uv.push(u,v);
     const c=xs.length;
-    if(u&&v)faces.push(k-c-1,k-c,k,k-c-1,k,k-1);
+    // Join each coarse corner directly to the first interior sample.
+    // Otherwise one triangle of the print drops behind the chamfer.
+    if(!fine&&((u===xs[1]&&v===1)||(u===1&&v===ys[1])))
+      faces.push(k-c-1,k-c,k-1,k-c,k,k-1);
+    else if(u&&v)faces.push(k-c-1,k-c,k,k-c-1,k,k-1);
   }
   if(fine)turnIn(pos,uv,faces,xs.length,ys.length,width,height,board);
   const g=new THREE.BufferGeometry();
@@ -524,9 +534,17 @@ function threadMaterial(instanced,pitch=0){
   m.customProgramCacheKey=()=>instanced?'shelf-thread-29':'held-thread-29';
   return m;
 }
-export function nativeCordMaterial(){
+export function cordDye(s){
+  return s.print.finish>=2?new THREE.Color(s.print.color).multiplyScalar(.33).addScalar(.022):new THREE.Color(.291,.165,.076);
+}
+export function threadPitch(s){
+  return s.print.finish>=2?Math.round((s.width-.005)/.0022):0;
+}
+export function nativeCordMaterial(s){
   const m=threadMaterial(false,1);
-  m.color.setRGB(.128,.042,.021);return m;
+  if(s)m.color.copy(cordDye(s));
+  else m.vertexColors=true; // the desk uses a single mesh for several copies
+  return m;
 }
 function cases(s,emit,withCord){
   const w=s.width,h=s.height,d=s.depth;
@@ -534,15 +552,22 @@ function cases(s,emit,withCord){
   const tone=(Number(s.bookId)%73)/73;
   const paper=new THREE.Color(.64+.14*tone,.54+.10*tone,.392+.102*tone);
   const sewn=s.print.finish>=2;
-  const cotton=sewn?new THREE.Color(s.print.color).multiplyScalar(.33).addScalar(.022):new THREE.Color(.291,.165,.076);
+  const cotton=cordDye(s);
+  const gallery=sewn&&s.wall==='South'&&s.case!==0;
+  const r=sewn?profile(s)[4]*1e-6:.00046;
+  // The six-sided and ten-sided native bands have different profiles.
+  // Seven- and fourteen-sided cylinders share a peak at sin(4π/7).
+  const peak=sewn?r*(gallery?Math.sin(2*Math.PI/5):Math.sin(Math.PI/3))/Math.sin(4*Math.PI/7):r;
+  const drop=gallery?.00484-r:sewn?.00488:.00509;
+  const depth=gallery?.00519+r:sewn?.00569:.00568;
+  const span=w-(gallery?.005:.00474);
   for(const sign of [-1,1]){
     p.set(sign*(w*.5-.0025),0,0);
     q.setFromAxisAngle(new THREE.Vector3(0,0,1),sign===1?Math.PI:0);
     emit('paper',m.compose(p,q,scale.set(1,h,d)),paper,0);
     if(!withCord)continue;
-    const r=sewn?profile(s)[4]*1e-6:.00046;
-    p.set(0,sign*(h*.5-(sewn?.00488:.00509)),-d*.5+.00568);
-    emit('cord',m.compose(p,q.identity(),scale.set(w-.00474,r,r)),cotton,sewn?Math.round((w-.005)/.0022):0);
+    p.set(0,sign*(h*.5-drop),-d*.5+depth);
+    emit('cord',m.compose(p,q.identity(),scale.set(span,peak,r)),cotton,threadPitch(s));
   }
 }
 export function handDetails(binding,s){
@@ -565,7 +590,7 @@ export function handDetails(binding,s){
   },true);
   const woven=s.print.finish>=2;
   if(woven){
-    const replacement=nativeCordMaterial();replacement.color.copy(cordMat.color);
+    const replacement=nativeCordMaterial(s);
     mounted.forEach(m=>m.material=replacement);cordMat.dispose();
   }
   return {native(){if(woven)mounted.forEach(m=>m.visible=false);},

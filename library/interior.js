@@ -306,6 +306,28 @@ void main(){
     float source=1.15-.54*edgeShade+.142*sideLight*depth;
     r0=r0*mix(source,1.09,dusk)+snowFill*(1.-dusk);
     r0=(r0*reflectance+scatter*mix(1.,.018,dusk))/max(.01,alpha);
+    // Raised, exposed south lights. A layer of rime scatters the
+    // bright overcast into the pane and attenuates the distant wood.
+    // Keep the sharp indoor reflection on the inner face of the pane.
+    if(p.z>.08 && p.z<.24 && p.x>5.84 && p.y>3.3 && V.z<0.){
+     float grazing=1.-max(.08,incident);
+     float sun=smoothstep(3.29,3.67,p.y);
+     // Only light that clears the outside edge of the timber
+     // reaches this side. Trace through the 373 mm deep reveal.
+     vec2 outside=p.xy-V.xy*((.355-p.z)/max(.02,-V.z));
+     vec2 lo=p.x<6.767?vec2(5.935,6.729):p.x<7.683?vec2(6.805,7.645):vec2(7.721,8.515);
+     // Meeting rails end 12 mm short of the outer frame.
+     bool rail=(V.x>.0?lo.x>6.:lo.y<8.);
+     if(rail)outside.x+=V.x*.012/max(.02,-V.z);
+     vec2 clearance=min(outside-vec2(lo.x,3.635),vec2(lo.y,5.765)-outside);
+     float opening=smoothstep(-.012,.003,min(clearance.x,clearance.y));
+     float wetting=opening*0.74*sun*mix(1.,.69,grazing);
+     vec3 sky=mix(vec3(0.246,0.286,0.316),vec3(.016,.041,.083),dusk);
+     vec3 reflectedLight=r0*alpha;
+     float forward=(1.-alpha)*wetting;
+     alpha+=forward;
+     r0=(reflectedLight+forward*sky)/max(.01,alpha);
+    }
   #endif
   #ifdef CURVED_GLASS
    if(backplateRect.z>0.){
@@ -959,6 +981,12 @@ export async function loadInterior(meta,manifest,rig,progress){
    // Preserve the baked per-vertex light and visibility offsets in this batch.
    for(const [start,end] of replaced[record.id]||[])geo.index.array.fill(0,start,end);
    fitKilims(geo,record);
+   // The same ground and snowy branches are in landscape batches
+   // 018 and 005, with full outdoor lighting. Keep those copies.
+   // Clear only the duplicate indices and retain the roof snow.
+   if(record.id===0&&record.z===1033089&&record.n===246361){
+    geo.index.array.fill(0,372300,397842);
+   }
    const keys=new Uint8Array(record.n*2);
    if(projection&&record.group==='static'){
     for(let i=0;i<record.n;i++){

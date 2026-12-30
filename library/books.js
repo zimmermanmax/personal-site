@@ -1,7 +1,7 @@
 import { rememberView,stampLight } from './book-light.js';
 import { trackDesk } from './desk-shadow.js';
 import * as THREE from 'three';
-import { orderShelves, updateContact, shelfDetails, cutLeaves, shelfLight, wrap, setDusk } from './binding-tools.js';
+import { orderShelves, updateContact, shelfDetails, cutLeaves, shelfLight, wrap, liningDepth, setDusk } from './binding-tools.js';
 import { nearPress } from './binding-near.js';
 import { createShelfPaperMaterial } from './book-finish.js';
 import { shelfItem, createSpines, createFaces, signatures, boardGeometry, lowMemory } from './shelf-press.js';
@@ -33,8 +33,8 @@ export function createBooks(scene,records,layout){
       boards.setMatrixAt(2*i+j,m.compose(p,pose,d.set(board-wrap,h,depth)));
       boards.setColorAt(2*i+j,color);
     }
-    p.set(0,0,-(depth-.00628)/2).applyQuaternion(pose).add(center);
-    backs.setMatrixAt(i,m.compose(p,pose,d.set(w-2*board,h,.00628)));
+    p.set(0,0,-(depth-liningDepth)/2).applyQuaternion(pose).add(center);
+    backs.setMatrixAt(i,m.compose(p,pose,d.set(w-2*board,h,liningDepth)));
     backs.setColorAt(i,color);
   });
   stampLight(boards.geometry,items.flatMap(s=>[s,s]));

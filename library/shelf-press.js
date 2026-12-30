@@ -1,3 +1,4 @@
+const resetSpines=new Set(["s0","s1","s10","s12","s13","s14","s15","s16","s17","s18","s19","s2","s20","s21","s22","s23","s24","s25","s27","s28","s29","s3","s30","s31","s32","s33","s34","s35","s36","s37","s38","s39","s4","s5","s6","s7","s8","s9","spines"]);
 // The catalogue stays untouched. Measured poses and the set-back of every piece
 // come from the held library scene. Paint is indexed by ID, never by title.
 import * as THREE from 'three';
@@ -23,7 +24,7 @@ function pressURL(name){
   if(name==='reverse'||/^r[0-9]+$/.test(name))return './assets/reverses-v33/'+name+'.webp?v='+printVersion(name);
   if(name==='covers'||/^f[0-9]+$/.test(name))return './assets/bindings-v33/'+name+'.webp?v='+printVersion(name);
   if(name==='desk')return './assets/bindings-v29/desk.webp?v=29';
-  return ASSETS+name+'.webp?v='+(correctedSpines.has(name)?35:name==='stamps'?'28b':28);
+  return ASSETS+name+'.webp?v='+(resetSpines.has(name)?36:correctedSpines.has(name)?35:name==='stamps'?'28b':28);
 }
 
 export function stock(id){
@@ -166,6 +167,41 @@ export function createSpines(items){
   }).catch(error=>console.warn('Spine print unavailable. Binding colours retained.',error));
   return {spines,ready};
 }
+// Only exposed ends have enlarged front art. The near row already owns the
+// texture. Keep the exact board transform and room shader through the swap.
+const retainedFronts=new WeakMap();
+export function closeJacket(s,plate,rect){
+  const old=retainedFronts.get(s);
+  if(!old)return null;
+  const g=jacketGeometry();
+  // The temporary board updates its own contact. Never add references to
+  // a permanent book slot when its close row may be removed at any time.
+  instancePrint(g,[{s:{...s,shadeRefs:[]},front:true,stamp:false,rect,finish:s.print.finish}]);
+  const mesh=new THREE.InstancedMesh(g,pressMaterial(plate,false),1);
+  mesh.name='Close jacket | '+s.bookId;mesh.receiveShadow=true;
+  mesh.setMatrixAt(0,old.matrix);mesh.computeBoundingSphere();mesh.visible=false;
+  const home=new THREE.Matrix4(),m=new THREE.Matrix4();
+  function placeOriginal(park){
+    m.copy(home);
+    if(park)m.elements[13]-=200;
+    old.mesh.setMatrixAt(old.index,m);old.mesh.instanceMatrix.needsUpdate=true;
+  }
+  return {mesh,align(delta){
+    home.multiplyMatrices(delta,old.matrix);
+    if(mesh.visible)placeOriginal(true);
+  },update(held,contact){
+    const show=held!==s.index;
+    // hold() restores its previous transforms before invoking this method,
+    // then snapshots the new selection. It must see the regular board there.
+    if(show!==mesh.visible){placeOriginal(show);mesh.visible=show;}
+    g.attributes.bindingContact.setXYZW(0,...contact);
+    g.attributes.bindingContact.needsUpdate=true;
+  },dispose(){
+    if(mesh.visible)placeOriginal(false);
+    mesh.removeFromParent();g.dispose();mesh.material.dispose();mesh.dispose();
+  }};
+}
+
 export function createFaces(scene,items,spineReady){
   const batches=[],byId=new Map(items.map(s=>[s.bookId,s]));
   function batch(name,map,records){
@@ -184,7 +220,9 @@ export function createFaces(scene,items,spineReady){
       if(!front)board.rotateZ(Math.PI);
       board.scale.set(s.depth,s.height,1);
       board.updateMatrix();mesh.setMatrixAt(index,board.matrix);
-      rest.push({bookId:s.bookId,index,matrix:board.matrix.clone()});
+      const matrix=board.matrix.clone();
+      rest.push({bookId:s.bookId,index,matrix});
+      if(front&&!stamp&&s.access!=='desk')retainedFronts.set(s,{mesh,index,matrix});
     });
     mesh.computeBoundingSphere();scene.add(mesh);batches.push({mesh,rest});
   }
