@@ -989,6 +989,41 @@ vec3 plankLight(vec3 c,vec3 direct,float depth){
    vec3 upper=max(past.rgb,max(max(l,r),max(u,v)));
    float calm=(1.-.71*uncertain)*(1.-smoothstep(25.,55.,motion));
    restore=clamp(past.rgb+0.48*calm*yy,lower,upper);
+   // Through the north glass the same projected tree can cover both
+   // the bright sky and an image of the room. Recover the interpolation
+   // loss only where both exposures support one edge direction.
+   if(history.x>=.9999&&motion<32.&&uncertain<.77&&veil61<=0.&&
+      min(min(samplea44.a,sampleb44.a),min(sampled44.a,samplee44.a))>.998&&diagLow48.a>.998&&frame.a>.998){
+    vec3 aim65=worldAxes*unproject(at,z);
+    vec3 hit65=worldEye+aim65;
+    float cast65=smoothstep(.45,1.46,-8.42-hit65.z)*smoothstep(.02,.23,-aim65.z/max(.001,z));
+    if(cast65>.001&&worldEye.z> -8.42&&worldEye.z<2.90){
+     float s65=(-8.409-worldEye.z)/min(-.0001,aim65.z);
+     vec3 pane65=worldEye+s65*aim65;
+     float band65=smoothstep(.05,.29,min(pane65.x,9.-pane65.x))*smoothstep(.86,1.49,pane65.y)*(1.-smoothstep(5.95,6.27,pane65.y));
+     float mask65=cast65*band65*smoothstep(1.5,3.75,min(z,min(prev.w,past.a)));
+     // Gradients in both exposures have the same orientation for a
+     // branch edge or the reflection of a book. Occlusion, flickering
+     // highlights and a moving flake will typically disagree.
+     vec3 Y65=vec3(.2126,.7152,.0722);
+     vec2 g65=vec2(dot(a-b,Y65),dot(d-e,Y65))*gain.x;
+     vec2 p65=vec2(dot(r-l,Y65),dot(u-v,Y65));
+     float mag65=length(g65)*length(p65);
+     float signed65=dot(g65,p65)/(.00008+mag65);
+     float energy65=mag65/(.0025+pow(dot(Y65,c+past.rgb),2.));
+     float agree65=smoothstep(.41,.91,signed65)*smoothstep(.012,.060,energy65);
+     float trust65=(1.-smoothstep(.34,.75,shiftLight))*(1.-smoothstep(.22,.81,uncertain));
+     float aperture65=mask65*trust65*agree65*(1.-smoothstep(17.,32.,motion));
+     // Only compensate the lost MTF between the sensor and the last
+     // sample. Bilinear interpolation has unit DC gain and variance f(1-f).
+     // Bound all components by the previous local envelope.
+     vec3 rebuilt65=clamp(restore+1.04*yy,lower,upper);
+     restore=mix(restore,rebuilt65,aperture65);
+     // Give a translated, well-centred fresh exposure a little more
+     // weight on the supported edge. The original depth tests still win.
+     keep*=1.-.097*aperture65*(1.-smoothstep(.013,.25,offCentre));
+    }
+   }
    // A subpixel twig can miss the whole current footprint even when
    // the reprojected snow behind it is still visible. Preserve a small
    // part of that fractional coverage only on a stable, distant layer.
@@ -1376,6 +1411,25 @@ void main(){
      textureLod(lightMap,at+vec2(0.,px.y),0.)+
      textureLod(lightMap,at-vec2(0.,px.y),0.));
     shoulder=mix(shoulder,axial.rgb,.31*amount);
+    // Bright branches backed by a reflected shelf can be much thinner
+    // than their pitch. A lone tap has no directional support. Paired
+    // samples on a common edge do. Compare the two independent diagonals
+    // with the centre before changing its footprint.
+    if(history.y<.5&&history.x>.9999&&frame.a>.999&&diagLow48.a>.999&&axial.a>.999
+        &&outdoors.z< -8.90&&worldEye.z> -8.41&&worldEye.z<2.90){
+     vec3 along65=outdoors-worldEye;
+     float ratio65=(-8.409-worldEye.z)/min(-.001,along65.z);
+     vec3 wall65=worldEye+ratio65*along65;
+     float panel65=smoothstep(.05,.31,min(wall65.x,9.-wall65.x))*smoothstep(.90,1.50,wall65.y)*(1.-smoothstep(5.98,6.27,wall65.y));
+     vec4 readings65=vec4(dot(c0,tones),dot(c1,tones),dot(c2,tones),dot(c3,tones));
+     float center65=dot(c,tones),mid65=dot(mean,tones);
+     vec2 grad65=readings65.xz-readings65.yw;
+     float ridge65=abs((readings65.x+readings65.y)-(readings65.z+readings65.w));
+     float power65=length(grad65);
+     float resolved65=smoothstep(.36,.86,power65/(.002+ridge65+1.5*point));
+     float stable65=panel65*resolved65*smoothstep(.12,.53,power65/(.055+mid65+center65));
+     weight*=1.-.33*stable65;
+    }
    #endif
    float exposure=.42+dot(c,tones);
    float backdrop=.42+dot(shoulder,tones);

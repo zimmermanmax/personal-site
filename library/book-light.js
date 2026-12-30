@@ -27,10 +27,11 @@ const field=new THREE.DataTexture(bytes,21,rows.size);
 field.minFilter=field.magFilter=THREE.LinearFilter;
 field.needsUpdate=true;
 const roomRadiance={value:null},ready={value:false};
-let flame={value:1};
+let flame={value:1},rail65={value:7.60};
 // Reuse the room's filtered panorama array and its hearth oscillator. The
 // book renderer never starts a second image load, even during inspection.
-export function connectBookLight(map,pulse){
+export function connectBookLight(map,pulse,rail){
+  if(rail)rail65=rail;
   roomRadiance.value=map;ready.value=!!map;
   if(pulse)flame=pulse;
 }
@@ -154,6 +155,7 @@ float stripIrradiance(vec3 L, vec3 N, vec2 aim, float span){
   return receive*beam*arc/(.028+r2);
 }
 uniform sampler2D bindingDirect;
+uniform float bindingRail65;
 vec4 bindingFill(float ordinate,float hour){
   vec2 dayCoord=vec2((ordinate+7.5)/21.,vBookPoint.w);
   vec2 darkCoord=vec2((ordinate+14.5)/21.,vBookPoint.w);
@@ -182,6 +184,7 @@ export function finishLighting(shader,hour,held,pressed,frame){
       vec3 bookCentre=(viewMatrix*bindingFrame[3]).xyz;
       vHandOffset=(mvPosition.xyz-bookCentre)/max(.00001,length(bindingFrame[0].xyz));`);
   }else{
+    shader.uniforms.bindingRail65=rail65;
     shader.uniforms.bindingDirect={value:field};
     Object.assign(shader.uniforms,desk.uniforms);
     shader.vertexShader=varying+'attribute vec4 bookSky,bookLamp; uniform float bookPulse;\n'+shader.vertexShader;
@@ -227,6 +230,7 @@ export function finishLighting(shader,hour,held,pressed,frame){
     ${held?`
       // A soft inspection key keeps both the front and reverse legible.
       outgoingLight*=mix(vec3(.98,.982,.995),vec3(1.,.953,.886),bindingHour);`:`
+      vec3 uncovered65=vec3(1.);
       stacked=abs(vBookLight.w)<.05;
       if(stacked){
         transmission=deskBookVisibility(loc,axis,alpha,lip);
@@ -263,6 +267,41 @@ export function finishLighting(shader,hour,held,pressed,frame){
         // Foil glints and parallax-correct room reflections remain independent.
         vec4 measured55=bindingFill(ordinate,bindingHour);
         exposure=mix(vec3(1.),measured55.rgb,.58+.42*facing);
+        // The shared shelf survey already saw the ladder in both parking positions.
+        // Remove that fixed diffuse occlusion before projecting the moving one.
+        // Positions are in metres. The rail leans from the wheels towards the case.
+        if(west&&(-loc.z>4.84||abs(loc.z+bindingRail65)<1.25)){
+          float setback65=clamp(1.5765-.1644*loc.y-loc.x,.18,1.26);
+          float high65=1.-smoothstep(.274,.782,setback65);
+          vec3 rail65=vec3(7.60,6.10,bindingRail65);
+          // Near the north glass the finite aperture shifts the penumbra.
+          vec3 end65=1.-smoothstep(.65,1.98,8.415-rail65);
+          vec3 off65=abs(-loc.z-rail65+.061+.316*setback65-.144*end65);
+          vec3 radius65=.463+.046*setback65+.124*end65;
+          float pen65=.067+.142*setback65;
+          vec3 shade65=1.-smoothstep(radius65-pen65,radius65+pen65,off65);
+          vec2 prior65=vec2(.90-.30*high65-.16*bindingHour,.39-.08*high65+.055*bindingHour);
+          if(loc.z< -5.12){
+            // A stringer blocked part of the original survey. Estimate its footprint
+            // from the fixed sight lines and the 64 mm width, with a soft reserve.
+            float loft65=smoothstep(2.87,3.43,loc.y);
+            float span65=mix(2.73,2.47,loft65)-loc.x;
+            float step65=mix(1.927,4.545,loft65)-loc.y;
+            float t65=setback65/(span65+.1644*step65);
+            float cross65=mix(-loc.z,mix(6.88,6.82,loft65),t65);
+            vec2 seam65=abs(cross65-vec2(7.255,6.445));
+            vec2 blind65=1.-smoothstep(.012,.063,seam65);
+            prior65*=1.-vec2(.69,.81)*blind65;
+          }
+          float delta65=(dot(prior65,shade65.xy)-shade65.z)*(.37+.22*high65+.027*bindingHour);
+          // Cool window light accounts for more of the loss than room bounce.
+          vec3 sky65=mix(vec3(.92,1.,1.045),vec3(.805,1.025,1.095),bindingHour);
+          vec3 shift65=exp2(1.0*delta65*sky65);
+          exposure*=shift65;
+          // The brass strips and the flame sit on the shelf side of both uprights.
+          // Cancel this transfer only for their direct light. Bounce stays shared.
+          uncovered65=1./shift65;
+        }
         // On paper and cloth a portion of the window light spreads
         // along the fibres. Divert it from the broad face to the fold.
         float eye53=clamp(dot(bookN,viewRay),0.,1.);
@@ -287,7 +326,7 @@ export function finishLighting(shader,hour,held,pressed,frame){
         outgoingLight*=shadow*baseStrength*vec3(.91,1.,1.17);
         vec3 daylight=skylight*diffuseSky;
         vec3 practical=vec3(1.,.69,.415)*direct.b*mix(.64,.51,bindingHour);
-        vec3 fireLight=vec3(1.,.238,.039)*direct.a*flicker*(.76+.56*bindingHour);
+        vec3 fireLight=vec3(1.,.238,.039)*direct.a*flicker*(.76+.56*bindingHour)*uncovered65;
         gain=(daylight+practical+fireLight)*shoulder;
         gain+=vBookLight.rgb*(1.+.28*toe+.125*max(0.,-bookN.y));
         // Soft bounce of the illuminated adjacent panel, including underneath
@@ -299,7 +338,7 @@ export function finishLighting(shader,hour,held,pressed,frame){
             strips=stripBinding(vec3(.337,2.1415,-1.445)-loc,bookN,axis,alpha)
                  +stripBinding(vec3(.317,2.1415,-1.958)-loc,bookN,axis,alpha);
           }
-          gain+=vec3(1.,.74,.48)*strips.x*.234*lamps;
+          gain+=vec3(1.,.74,.48)*strips.x*.234*lamps*uncovered65;
           wash=strips.y;
         }
         // The wide reading lamp opposite projects onto the lower courses.
@@ -349,7 +388,7 @@ export function finishLighting(shader,hour,held,pressed,frame){
     gain+=tungsten*lamps*bulb*${held?'.39':'(stacked?1.:.17)'};
     if(loc.x<3.2 && loc.y<2.4){
       vec2 fire=bookShade(vec3(.495,.427,-4.275)-loc,bookN,axis,alpha,.255);
-      gain+=vec3(1.,.23,.043)*fire.x*.029*lamps*flicker;
+      gain+=vec3(1.,.23,.043)*fire.x*.029*lamps*flicker${held?'':'*uncovered65'};
       ember=fire.y*flicker;
     }
     float grazing=1.-clamp(dot(bookN,viewRay),0.,1.);

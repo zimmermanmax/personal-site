@@ -53,11 +53,11 @@ export function createSnowfall(scene, roofTriangles, terrainTriangles) {
     // Keep the same colour blend while recording flake coverage in alpha.
     blending:THREE.CustomBlending,blendSrc:THREE.SrcAlphaFactor,blendDst:THREE.OneMinusSrcAlphaFactor,
     blendSrcAlpha:THREE.ZeroFactor,blendDstAlpha:THREE.OneMinusSrcAlphaFactor,
-    uniforms:{dusk,viewport,inFlight61:{value:0}},
+    uniforms:{dusk,viewport,inFlight61:{value:0},shutter65:{value:.013}},
     vertexShader: /* glsl */`
       uniform vec4 viewport;
       varying vec3 mass63;
-      uniform float inFlight61;
+      uniform float inFlight61,shutter65;
       attribute float flake;
       attribute vec3 centre;
       attribute vec4 flow;
@@ -82,14 +82,15 @@ export function createSnowfall(scene, roofTriangles, terrainTriangles) {
         // along the projected fall direction, conserving total light.
         float diameter=pixels*(.0107+.0121*flake);
         float width2=10.8+diameter*diameter;
-        float trail=.013*speed;
+        float trail=shutter65*speed;
         vec2 extent=sqrt(vec2(width2+trail*trail,width2));
         float energy=diameter*diameter/(extent.x*extent.y);
-        // The three shutter positions have equal and opposite moments.
+        // The symmetric shutter positions preserve the centre of mass.
         // Include their whole Gaussian support in the sprite bounds.
         if(inFlight61>.5){
-          lateral61=.774596669*trail/sqrt(width2);
-          extent.x=extent.y+.516397779*trail;
+          lateral61=trail/extent.y;
+          // Carry the whole bounded support of the outermost time sample.
+          extent.x=extent.y+(lateral61>.60?.604119898:.516397779)*trail;
           energy=diameter*diameter/width2;
           // The projected second moment of a round tumbling ice plate is
           // diameter squared over 24 along each axis. Keep the aperture
@@ -124,11 +125,18 @@ export function createSnowfall(scene, roofTriangles, terrainTriangles) {
       varying vec2 xy;
       varying float lateral61;
       void main(){
-        // Third-order Gauss-Legendre quadrature along the true projected velocity.
-        // Independent positive weights sum to one, preserving emitted energy.
+        // Integrate over the true projected velocity. Switch from three
+        // to five quadrature points where the outer lobes start to part.
+        // Both weight sets sum to one and integrate the second moment.
         float cover=point61(xy);
-        if(lateral61>0.){
-          vec2 delta61=vec2(lateral61,0.);
+        if(lateral61>.60){
+          vec2 a65=vec2(.538469310*lateral61,0.);
+          vec2 b65=vec2(.906179846*lateral61,0.);
+          cover=.284444444*cover
+             +.239314335*(point61(xy+a65)+point61(xy-a65))
+             +.118463443*(point61(xy+b65)+point61(xy-b65));
+        }else if(lateral61>0.){
+          vec2 delta61=vec2(.774596669*lateral61,0.);
           cover=(8.*cover+5.*(point61(xy+delta61)+point61(xy-delta61)))*(1./18.);
         }
         vec3 albedo=mix(vec3(1.14,1.28,1.46),vec3(.229,.347,.538),dusk);
@@ -140,6 +148,7 @@ export function createSnowfall(scene, roofTriangles, terrainTriangles) {
   const snow=new THREE.Mesh(geometry,material);
   snow.onBeforeRender=renderer=>renderer.getCurrentViewport(viewport.value);
   snow.name='Quiet snowfall';snow.frustumCulled=false;snow.raycast=()=>{};scene.add(snow);
+  let cadence65=0;
   const weather={
     groundHeight,
     setDusk(t){dusk.value=t;},
@@ -147,6 +156,14 @@ export function createSnowfall(scene, roofTriangles, terrainTriangles) {
       // Reduced motion leaves the snow fixed. Let those flakes be
       // integrated like all other static points in the four exposures.
       material.uniforms.inFlight61.value=dt>0?1:0;
+      // A fixed 13 ms shutter can skip much of a falling crystal's path
+      // on slower displays. Open it toward one frame, up to 25 ms.
+      // Smooth cadence changes and ignore long stalls. The resting image
+      // and reduced motion retain the original shape and exposure.
+      const interval65=Math.min(.025,dt);
+      cadence65=dt<=0?0:cadence65>0
+        ?cadence65+(interval65-cadence65)*(-Math.expm1(-10*interval65)):interval65;
+      material.uniforms.shutter65.value=Math.max(.013,1*cadence65);
       material.blendDstAlpha=dt>0?THREE.OneMinusSrcAlphaFactor:THREE.OneFactor;
       const breeze=.086+.052*Math.sin(time*.41);
       for(let i=0;i<count;i++) {

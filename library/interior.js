@@ -405,16 +405,37 @@ float rollBank60(vec2 at,vec2 dir,float ray,float dist,float extent,float cone){
  vec2 span=smoothstep(-w,w,h-side*vec2(.065,.18))-smoothstep(-w,w,h-side*vec2(extent,6.24));
  return span.x*span.y;
 }
-vec3 panelSlope(vec3 p,vec3 N,float axis,float seed,vec3 px,vec3 py){
+vec3 panelSlope(vec3 p,vec3 N,float axis,float seed,vec3 px,vec3 py,bool legacy65){
  vec3 along=axis<.5?vec3(1.,0.,0.):axis<1.5?vec3(0.,1.,0.):vec3(0.,0.,1.);
  vec3 pitch=vec3(.72)-.17*along;
  vec3 q=p*pitch+seed,dx=px*pitch,dy=py*pitch;
  vec3 w=N*N;w*=w;w*=inversesqrt(dot(w,w));
- vec2 yz=textureGrad(hideNormal,q.yz,dx.yz,dy.yz).xy*2.-1.;
+ vec2 across65=q.yz,dx65=dx.yz,dy65=dy.yz;
+ vec3 axes65=vec3(1.);
+ if(legacy65){
+  // Principal charts in the original 350 mm saddle-leather bake.
+  // U, height, depth and side-U origins are in metres. Only at the
+  // rounded returns are the three projections smoothly interleaved.
+  float hand65=sign(p.z+6.95);
+  axes65=vec3(-hand65,1.,hand65);
+  vec3 local65=axes65*(p-vec3(2.65,0.,-6.95))-vec3(0.,0.,.74);
+  vec4 start65;
+  if(axis>1.5){
+   if(local65.x<0.)start65=hand65>0.?vec4(.48237,-.39153,.24247,.19437):vec4(.42558,-.53218,.10182,.13758);
+   else start65=hand65>0.?vec4(-.29194,-.29404,.33996,.00606):vec4(-.02965,-.57581,.05819,.26835);
+  }else if(p.y<.50)start65=hand65>0.?vec4(.33501,-.09051,.32149,.34701):vec4(.03531,-.22188,.19012,.04731);
+  else start65=hand65>0.?vec4(.25504,-.67292,-.08692,.07604):vec4(.25883,-.46349,.12252,.07983);
+  q=(local65+start65.xyz)/.35;
+  dx=axes65*px/.35;dy=axes65*py/.35;
+  across65=(local65.zy+start65.wy)/.35;
+  dx65=dx.zy;dy65=dy.zy;
+ }
+ vec2 yz=textureGrad(hideNormal,across65,dx65,dy65).xy*2.-1.;
+ if(legacy65)yz=yz.yx;
  vec2 xz=textureGrad(hideNormal,q.xz,dx.xz,dy.xz).xy*2.-1.;
  vec2 xy=textureGrad(hideNormal,q.xy,dx.xy,dy.xy).xy*2.-1.;
  vec3 slope=w.x*vec3(0.,yz)+w.y*vec3(xz.x,0.,xz.y)+w.z*vec3(xy,0.);
- slope*=pitch*1.514;
+ slope*=legacy65?axes65:pitch*1.514;
  return slope-N*dot(N,slope);
 }
 // Stripe meshes and hems share a continuous length coordinate measured
@@ -801,6 +822,9 @@ void main(){
  vec3 deskFootprint=abs(dx56)+abs(dy56);
  vec3 p=vP,N=normalize(vN)*(gl_FrontFacing?1.:-1.),V=normalize(cameraPosition-p);
  int k=int(vKind+.5);float r=clamp(vStyle.r,.105,.98),metal=vStyle.g,seed=vStyle.w,axis=vStyle.b*255.;
+ bool edgeCord65=k==5&&vUV.x< -2.&&abs(vUV.y+64.)<2.;
+ bool piping65=vStyle.r>.83;
+ if(edgeCord65){axis=0.;seed=(piping65?78.:162.)/255.;}
  vec3 col=vMatter;
  vec3 receivingNormal=N;
  bool arm60=k==4&&vUV.x< -5.;
@@ -1009,6 +1033,36 @@ void main(){
   vec2 uv=axis<.5?vec2(p.x,p.y+p.z):axis<1.5?vec2(p.y,p.x+p.z):vec2(p.z,p.x+p.y);
   uv*=k==1?vec2(.295,1.29):vec2(.485,1.82);uv+=vec2(seed,seed*3.45);
   if(board55||check55)uv.x=mix(seed,uv.x,board55?.487:.71);
+  // Principal charts of the original game furniture. Keep the end cuts
+  // separate from the 900 mm slab and the two 632 mm frame faces.
+  bool slab65=board55&&abs(seed*255.-130.)<.32;
+  bool post65=k==2&&axis<.5&&abs(vStyle.r-.4)<.0017&&abs(vMatter.r-.13016)<.00067
+   &&abs(p.x-2.65)<.317&&abs(abs(p.z+6.95)-.969)<.052&&p.y>.462&&p.y<1.054;
+  float arc65=1.;
+  vec3 along65=vec3(0.),cross65=vec3(0.);
+  if(slab65||post65){
+   vec3 orient65=abs(receivingNormal);
+   vec2 rank65=vec2(max(orient65.x,orient65.y),min(orient65.x,orient65.y));
+   float minor65=max(rank65.y,min(rank65.x,orient65.z));
+   arc65=smoothstep(.025,.32,max(rank65.x,orient65.z)-minor65);
+   bool x65=orient65.x>max(orient65.y,orient65.z);
+   bool y65=orient65.y>=max(orient65.x,orient65.z);
+   if(slab65){
+    along65=x65?vec3(0.,0.,-1.):vec3(1.,0.,0.);
+    cross65=y65?vec3(0.,0.,-1.):vec3(0.,1.,0.);
+    uv=vec2(x65?-5.549273:-1.249273,y65?-6.802934:-.577935);
+   }else{
+    float side65=sign(p.z+6.95);
+    vec4 log65=side65>0.?vec4(3.623920,.215919,-.462788,6.276212)
+     :vec4(-2.229926,-.337926,-.447505,-7.608504);
+    along65=x65?vec3(0.,1.,0.):vec3(-side65,0.,0.);
+    cross65=x65||y65?vec3(0.,0.,side65):vec3(0.,1.,0.);
+    uv=vec2(x65?log65.y:log65.x,x65||y65?log65.w:log65.z);
+   }
+   // The original swatch is two metres along the grain by half a metre
+   // across it. Both existing texture lookups use the same projection.
+   uv=(uv+vec2(dot(p,along65),dot(p,cross65)))*vec2(.5,2.);
+  }
   vec3 grainTex=texture2D(oak,uv).rgb;
   vec3 relief=texture2D(oakNormal,uv).rgb*2.-1.;
   // Value noise has a different footprint across the timber than along
@@ -1050,6 +1104,20 @@ void main(){
   float sawn=rings*sin(443.*run+wear*9.+pattern*1.95);
   col*=1.+cut*(.072*sawn*nearDetail-.095);
   nudge=(axis<.5?vec3(relief.x,relief.y,relief.y):axis<1.5?vec3(relief.y,relief.x,relief.y):vec3(relief.y,relief.y,relief.x))*(.045+.043*nearDetail);
+  if(slab65||post65){
+   // The red carrier is shared by both stocks in the Blender bake.
+   // Restore the original linear pigment and roughness slopes around
+   // their own means. At a mitre fade the uncertain chart to bare stock.
+   float extent65=max(spanUV.x*2.,spanUV.y*.5);
+   float warmth65=slab65?.784:mix(.852,.862,step(-6.95,p.z));
+   float scaleWood65=arc65*(1.-.64*smoothstep(.0025,.0145,extent65));
+   float figure65=clamp(grainTex.r-.2196,-.074,.074)*scaleWood65;
+   vec3 stock65=vec3(1.)+figure65*vec3(4.645,4.553,4.501)*(slab65?.788:.665);
+   col=vMatter*stock65*vec3(1.,1.027,.98)*warmth65*(1.-.080*cut);
+   r=.410+.535*figure65;
+   vec3 slope65=along65*relief.x+cross65*relief.y;
+   nudge=(slope65-N*dot(N,slope65))*(.45*scaleWood65);
+  }
   // In the frame and raised panel the growth rings of each cut continue
   // across the mitre in log coordinates. The map only stores the scalar
   // from the solid wood shader. Light, polish and exposure still respond
@@ -1141,6 +1209,8 @@ void main(){
   vec2 swatch60=vUV+vec2(8.,0.);
   vec3 tint=texture2D(hideMap,uv).rgb;
   bool panel=vUV.x<-.5;
+  bool saddle65=k==4&&vUV.x<-.5&&abs(p.x-2.65)<.336&&abs(abs(p.z+6.95)-.735)<.259&&p.y>.348&&p.y<1.025;
+  int code65=int(vStyle.r*255.+.5);
   vec3 px=dFdx(p),py=dFdy(p);
   float pitch=panel?max(length(px),length(py)):footprint;
   // Remove the unresolved, screen-sized hash from distant hide.
@@ -1151,7 +1221,12 @@ void main(){
    // Use the baked x/y slopes and the leather roughness channel.
    stamp60=textureGrad(original,swatch60,sx60,sy60).rgb;
    nap=rolledSlope60(N,dx56,dy56,sx60,sy60,stamp60.xy*2.-1.);
-  }else if(panel)nap=panelSlope(p,N,axis,seed,px,py);
+  }else if(panel){
+   bool legacy65=saddle65&&code65==102;
+   // The tumbled russet has much finer nap than the club chairs.
+   float scale65=saddle65&&(code65==111||code65==108)?3.79:1.;
+   nap=panelSlope(p*scale65,N,axis,seed,px*scale65,py*scale65,legacy65);
+  }
   else nap=texture2D(hideNormal,uv*1.44).xyz*2.-1.;
   float stain=marble(uv*5.)-.5;
   float closeHide=1.-smoothstep(.0006,.0031,pitch);
@@ -1178,6 +1253,15 @@ void main(){
    float detail=1.-smoothstep(.0028,.0085,pitch);
    nudge=nap*mix(.705,1.38,saddle)*detail;
    r+=.33*max(0.,vStyle.r-.4)+.023*(1.-smoothstep(.26,.68,vAccess.r));
+   if(saddle65){
+    // Keep the pressure pattern, tame the large generic stains and
+    // let the rolled pad use the .70 normal scale from its swatch.
+    float mix65=code65==102?.44:.625;
+    col=mix(col,baseHide*vec3(1.007,1.122,1.157),mix65);
+    r=mix(r,vStyle.r,code65==102?.49:.706);
+    float clarity65=1.-smoothstep(.00083,.0041,pitch);
+    nudge=nap*(code65==102?.70:.954)*clarity65;
+   }
    if(arm60){
     // Pigment and relief share a single 400 mm period. The cognac dye
     // already comes from the receiving sofa, with a deeper pressed grain.
@@ -1195,7 +1279,38 @@ void main(){
    nudge=(tangent*nap.x+cross(N,tangent)*nap.y)*(.081+.115*closeHide);
   }
  }else if(k==5&&vUV.x< -2.){
-  wovenDrop(vUV+vec2(4.,-7.),N,vStyle.r,col,nudge,r);
+  // For each detected strand, measure the normal of the projected
+  // centre line. Integrate its two sides over the current detector
+  // cell. Keep the original surface, weave, light and silhouette.
+  if(edgeCord65&&stringExposure56>.5){
+   float step65=piping65?.000012:.00034;
+   vec3 delta65=vec3((vStyle.ba*255.-128.)*step65,(vUV.y+64.)/32.);
+   vec3 core65=p-delta65;
+   vec3 alongX65=dFdx(core65),alongY65=dFdy(core65);
+   vec3 tangent65=dot(alongX65,alongX65)>dot(alongY65,alongY65)?alongX65:alongY65;
+   float travel65=dot(tangent65,tangent65);
+   vec3 side65=cross(V,tangent65);
+   float extent65=dot(side65,side65);
+   if(extent65>.08*travel65&&extent65>1.e-14){
+    side65*=inversesqrt(extent65);
+    vec2 foot65=abs(vec2(dot(dx56,side65),dot(dy56,side65)));
+    float pitch65=max(foot65.x,foot65.y);
+    float cut65=dot(delta65,side65);
+    // The mean width of a convex cross-section is perimeter / pi.
+    // Five sides at 1.33 mm give this 1.245 mm projected half-width.
+    float width65=.001245;
+    float span65=smoothstep(.00079,.00247,pitch65)*(1.-smoothstep(.007,.014,pitch65));
+    float sideWeight65=smoothstep(.08,.34,extent65/max(travel65,1.e-14));
+    float support65=1.-smoothstep(.005,.010,length(delta65));
+    float area65=clamp(stringArea56(cut65+width65,foot65)-stringArea56(cut65-width65,foot65),0.,1.);
+    float amount65=span65*sideWeight65*support65;
+    float cream65=mix(piping65?1.:0.,area65,amount65);
+    vec3 dye65=mix(vec3(38.,60.,60.),vec3(213.,192.,150.),cream65)/255.;
+    col=dye65*dye65;
+   }
+  }
+  vec2 weave65=vec2(vUV.x+4.,(edgeCord65?-p.z:vUV.y)-7.);
+  wovenDrop(weave65,N,vStyle.r,col,nudge,r);
   col*=vec3(.553,.525,.50);
  }else if(k==5||k==9){
   // Keep the visible three-dimensional cord and cut ends steady too.
@@ -2065,6 +2180,96 @@ void main(){
   }else if(leaf55>.475&&leaf55<.983&&p.y>.421&&p.y<.4522){
    // Soft light scattered through the nap of the horizontal cushions.
    diffuse*=1.+.042*smoothstep(.51,.986,receivingNormal.y);
+  }
+ }
+ // Saddle hide on the two game chairs. The swept cord and its covered
+ // buttons share one hide, separate from the 506 mm cushion and its rail.
+ if(k==4&&vUV.x<-.5&&abs(p.x-2.65)<.336&&abs(abs(p.z+6.95)-.735)<.259&&p.y>.348&&p.y<1.025){
+  int skin65=int(vStyle.r*255.+.5);
+  float upper65=smoothstep(.13,.76,vAccess.g);
+  if(skin65==111){
+   // The packed russet swatch carries the original linear Pressure
+   // attribute. The unstressed red channel rounds to 94 and 95.
+   float dye65=94.+step(-6.95,p.z);
+   float pressed65=clamp(1.-vMatter.r*(65025./(dye65*dye65)),0.,.61);
+   // A depression sees its opposite slope. Allow that diffuse return
+   // under the larger north light, retaining the vertex contact field.
+   float fold65=pressed65*(.793+.475*upper65);
+   vec3 face65=vec3(.973)+fold65*vec3(1.,1.032,1.045);
+   // The back turns through 90 degrees over a 64 mm tail. The rolled
+   // top is open to the sky even though its side nearly meets the pad.
+   float tail65=1.-smoothstep(.08,.54,abs(receivingNormal.z));
+   float open65=(1.-ao)/max(ao,.405);
+   vec3 roll65=vec3(1.)+vec3(.610,.774,.847)*min(1.04,open65);
+   diffuse*=mix(face65,roll65,tail65);
+   specL*=1.+.385*min(1.,open65)*tail65;
+  }else if(skin65==108){
+   if(p.y>1.){
+    // The narrow 6.8 mm crest goes around the compressed top edge.
+    diffuse*=vec3(.811,.858,.934);
+    specL*=.833;
+   }else{
+    // Leather-covered tacks and wrist cords reflect a short pale return
+    // from the surrounding hide. Their centre stays darker than the skin.
+    float seam65=1.-smoothstep(.39,.97,vAccess.r);
+    float wrist65=step(.242,abs(p.x-2.65));
+    float inset65=.43+.57*max(upper65,wrist65);
+    diffuse*=1.+vec3(.193,.324,.398)*seam65*inset65;
+    specL+=day*sky*(.091+.333*seam65)*inset65;
+   }
+  }
+  else if(skin65==102){
+   float y65=receivingNormal.y;
+   float rake65=1.-smoothstep(.055,.536,nv);
+   if(p.y>.5&&axis<.5){
+    // A squared backing remains underneath the turned panel. Suppress
+    // the second narrow contact shadow only at their shared return.
+    float forward65=-sign(p.z+6.95)*receivingNormal.z;
+    float join65=1.-smoothstep(.005,.028,abs(abs(p.x-2.65)-.253));
+    float crest65=smoothstep(.976,1.016,p.y)*smoothstep(.34,.89,y65);
+    float reach65=max(join65*.95,crest65*.49)*smoothstep(.545,.642,p.y);
+    float close65=1.-smoothstep(.904,.942,abs(p.z+6.95));
+    float return65=reach65*close65;
+    float full65=smoothstep(.46,.882,forward65);
+    float sky65=.48+.52*max(-receivingNormal.z,0.);
+    float ring65=(1.-smoothstep(.598,.962,vAccess.r))*(.56+.44*full65);
+    float lip65=return65*ring65*(.39+.56*sky65);
+    float sheen65=smoothstep(.755,.987,vAccess.r);
+    float crestLoss65=crest65*sheen65*.088*upper65;
+    diffuse*=1.+lip65-.071*return65*sheen65-crestLoss65;
+    specL*=1.+.37*lip65-.34*return65*sheen65;
+   }else if(axis>1.5){
+    // Shoulder between the crown and the wrist welt. A soft lobe crosses
+    // its shoulder, then falls into shade on the underside of the roll.
+    float belly65=1.-smoothstep(-.37,.11,y65);
+    float shoulder65=smoothstep(.031,.361,y65)*(1.-smoothstep(.75,.964,y65));
+    float glow65=shoulder65*(.056+.051*upper65);
+    diffuse*=1.-.301*belly65+glow65;
+    specL*=1.-.315*belly65-.204*rake65;
+   }else{
+    // A short return from the continuous boxed seam around the seat.
+    float seat65=1.-smoothstep(.415,.655,vAccess.r);
+    float pad65=smoothstep(.29,.83,y65);
+    diffuse*=1.+seat65*pad65*.163-.113*(1.-pad65);
+    specL*=1.-.308*rake65;
+   }
+  }
+  if(skin65==108||skin65==111){
+   // The 14 percent topcoat has roughness .29. Trace the visible
+   // opening along the reflected ray with its own footprint. The
+   // cross-grain response rides on the broader base reflection.
+   vec3 top65=normalize(mix(receivingNormal,N,.59));
+   vec3 ray65=reflect(-V,top65);
+   float window65=paneLight(p,ray65,.29);
+   float facing65=max(0.,dot(V,top65));
+   float shield65=1.-smoothstep(.044,.441,facing65);
+   float clip65=1.-smoothstep(.004,.016,max(length(dx56),length(dy56)));
+   vec3 film65=sky*day*window65*(.439+.085*clip65);
+   specL=mix(specL,specL*.67+film65,.14);
+   // Grazing microfacets mask one another. Temper the duplicate velvet
+   // response of the generic upholstery on the sealed leather alone.
+   specL*=1.-.329*shield65;
+   diffuse*=1.-.052*shield65;
   }
  }
  // Reflected parchment around the local opal light. Project its 42-fold
@@ -3328,6 +3533,71 @@ void main(){
 // Arc length along the window-seat throw. Its long drop passes over a
 // 166 mm arm roll and a 50 mm turn onto the cushion. The existing stripe
 // meshes share these coordinates even though the panels are separate.
+// The two ecru piping cords are 62 strips of five-sided rings.
+// Reuse the woven edge's deterministic material fields for offsets
+// to each strand. The table below is local to this packed batch.
+function braid65(g,record){
+ if(record.id!==13||record.n!==89524||record.z!==462168||record.area!=='north11')return false;
+ const {position,pigment,finish,uv}=g.attributes,t=g.index.array;
+ const p=position.array,c=pigment.array,f=finish.array,chart=uv.array;
+ const changes=[];
+ function verify(i,cord){
+  return c[4*i+3]===5&&c[4*i]===(cord?213:38)&&f[4*i]===(cord?214:209)
+    &&f[4*i+2]===0&&f[4*i+3]===(cord?78:162)&&chart[2*i]<-2.&&chart[2*i+1]>7.;
+ }
+ for(const [start,first,stripe]of [[447564,86304,82701],[449442,86629,82705]]){
+  const line=[];
+  for(let j=0;j<63;j++){
+   const ids=[],m=[0,0,0];
+   for(let v=0;v<5;v++){
+    const i=t[start+30*Math.min(j,61)+6*v+(j===62?2:1)];
+    if(i<first||i>=first+315||!verify(i,true))return false;
+    ids.push(i);
+    for(let k=0;k<3;k++)m[k]+=.2*p[3*i+k];
+   }
+   for(const i of ids){
+    const a=p[3*i]-m[0],b=p[3*i+1]-m[1],d=p[3*i+2]-m[2];
+    const radius=a*a+b*b+d*d;
+    if(radius<.00000156||radius>.00000196)return false;
+    changes.push([i,a,b,d,.000012]);
+   }
+   line.push(m);
+  }
+  // Only the connected blue selvage directly under this cord.
+  const active=new Set([stripe]);
+  let n;
+  do{
+   n=active.size;
+   for(let j=432804;j<434988;j+=3){
+    if(active.has(t[j])||active.has(t[j+1])||active.has(t[j+2])){
+     active.add(t[j]);active.add(t[j+1]);active.add(t[j+2]);
+    }
+   }
+  }while(active.size!==n);
+  if(n!==146)return false;
+  for(const i of active){
+   if(i<82701||i>83262||!verify(i,false))return false;
+   let best=Infinity,X,Y,Z;
+   for(let j=0;j<62;j++){
+    const a=line[j],b=line[j+1];
+    const x=p[3*i]-a[0],y=p[3*i+1]-a[1],z=p[3*i+2]-a[2];
+    const u=b[0]-a[0],v=b[1]-a[1],w=b[2]-a[2];
+    const t=Math.min(1,Math.max(0,(x*u+y*v+z*w)/(u*u+v*v+w*w)));
+    const dx=x-t*u,dy=y-t*v,dz=z-t*w;
+    const d=dx*dx+dy*dy+dz*dz;
+    if(d<best){best=d;X=dx;Y=dy;Z=dz;}
+   }
+   if(!(best<.003))return false;
+   changes.push([i,X,Y,Z,.00034]);
+  }
+ }
+ if(new Set(changes.map(c=>c[0])).size!==922)return false;
+ for(const [i,a,b,d,step]of changes){
+  f[4*i+2]=128+Math.round(a/step);f[4*i+3]=128+Math.round(b/step);
+  chart[2*i+1]=-64.+32.*d;
+ }
+ return true;
+}
 function throwArc(x,y){
  const u=x-5.295,v=y-.676;
  if(v>=0)return .166*(Math.atan2(u,v)+Math.PI*.5);
@@ -3748,7 +4018,7 @@ export async function loadInterior(meta,manifest,rig,progress){
  };
  let downloaded=0;
  async function probes(){
-  all.reflectionMap=await radiance(small);connectBookLight(all.reflectionMap,rig.pulse);progress((++downloaded)*.44/(Object.keys(meta.images).length+3));
+  all.reflectionMap=await radiance(small);connectBookLight(all.reflectionMap,rig.pulse,root.userData.railPosition);progress((++downloaded)*.44/(Object.keys(meta.images).length+3));
  }
  const leather60=rolledStock60().catch(()=>null);
  const wood61=grain61().catch(()=>null);
@@ -3856,6 +4126,7 @@ export async function loadInterior(meta,manifest,rig,progress){
     fixture.name='Signed ball | shelf light';
     root.add(fixture);
    }
+   if(record.id===13)braid65(geo,record);
    const hide60=chartArms60(geo,record,stock60);
    if(hide60&&record.id===18)print64(geo,record,stock60);
    const ink61=doors61(geo,record,walnut61);
