@@ -388,6 +388,9 @@ export function jacketGeometry(fine=false,width=.175,height=.27,board=.0025){
 // Y is upward, Z points towards the viewer at the spine.
 export function nativeFold(s){
   const {width:w,height:h,depth:d,print}=s;
+  // Upstairs the roll clears an existing bevel. Match the positive
+  // clearance on the Blender binding through every side and end.
+  const gallery=s.wall==='South'&&s.case!==0;
   const [edgeAge,shift,groove,turn]=profile(s);
   const calf=print.finish===3,sewn=print.finish>=2,hero=s.case===1||s.case===4;
   const shoulder=hero?[0,.008,.019,.036,.047,.063,.094,.15,.237,.36]:[0,.013,.034,.048,.069,.13,.225,.355];
@@ -410,7 +413,7 @@ export function nativeFold(s){
       const age=edgeAge*.001*(1-Math.min(1,end/.006))*Math.max(0,v-.4);
       const height=arch*(print.rise+shift*.000001*Math.sin(v*Math.PI))+shoulder*(turn*.000001+ridge)-groove*.000001*crease;
       const row=us.length,n=pos.length/3;
-      pos.push((u-.5)*(w-.00017),(v-.5)*(h-.000055),d*.5-.000205+roll*height);
+      pos.push((u-.5)*(w-.00017),(v-.5)*(h-.000055),d*.5+(gallery?Math.max(.000018,-.000205+roll*height):-.000205+roll*height));
       colors.push(strength*(1+age),strength*(1+age*.5),strength);
       uv.push(u,v);
       if(u&&y)faces.push(n-row-1,n-row,n,n-row-1,n,n-1);

@@ -21,39 +21,59 @@ function weatherNoise(){
   return map;
 }
 
-// A prefiltered coverage mask for the triangular shoots on the retained
-// trees. Stems fork into two ranks of branchlets with combs of side needles.
-// The mask follows each shoot's own plane and never rotates to the viewer.
+// Four independent sprays share a mipmapped RGBA texture. A winding
+// central rib supports staggered fans of needles. The spaces between
+// fans remain large enough to survive the mip levels used on a walk.
 function balsam(){
-  const n=256,bytes=new Uint8Array(n*n),random=generator(61);
-  function stroke(x,y,X,Y,r,tip,tint){
-    const v=X-x,w=Y-y,len=v*v+w*w;
-    const x0=Math.max(0,Math.floor(Math.min(x,X)-r-1));
-    const y0=Math.max(0,Math.floor(Math.min(y,Y)-r-1));
-    const x1=Math.min(n,Math.max(x,X)+r+1);
-    const y1=Math.min(n,Math.max(y,Y)+r+1);
-    for(let j=y0;j<y1;j++)for(let i=x0;i<x1;i++){
-      const t=Math.max(0,Math.min(1,((i-x)*v+(j-y)*w)/len));
-      const d=Math.sqrt((i-x-t*v)**2+(j-y-t*w)**2);
-      const strength=tint*Math.min(1,r+(tip-r)*t+.5-d);
-      const k=i+n*j;
-      if(strength>bytes[k])bytes[k]=strength;
+  const n=256,bytes=new Uint8Array(n*n*4),random=generator(61);
+  for(let channel=0;channel<4;channel++){
+    function stroke(x,y,X,Y,r,tip,tint){
+      const v=X-x,w=Y-y,len=v*v+w*w||1;
+      const x0=Math.max(0,Math.floor(Math.min(x,X)-r-1));
+      const y0=Math.max(0,Math.floor(Math.min(y,Y)-r-1));
+      const x1=Math.min(n,Math.max(x,X)+r+1);
+      const y1=Math.min(n,Math.max(y,Y)+r+1);
+      for(let j=y0;j<y1;j++)for(let i=x0;i<x1;i++){
+        const t=Math.max(0,Math.min(1,((i-x)*v+(j-y)*w)/len));
+        const d=Math.sqrt((i-x-t*v)**2+(j-y-t*w)**2);
+        const strength=tint*Math.min(1,r+(tip-r)*t+.5-d);
+        const k=(i+n*j)*4+channel;
+        if(strength>bytes[k])bytes[k]=strength;
+      }
+    }
+    const bend=6+12*random(),phase=6*random();
+    const axis=y=>128+bend*Math.sin(y*.032+phase)*(1-y/n);
+    for(let y=0;y<248;y+=8){
+      const r=5.5-y*.017;
+      stroke(axis(y),y,axis(y+8),y+8,r,r-.16,250);
+    }
+    for(const sign of [-1,1]){
+      let y=8+21*random();
+      while(y<231){
+        const x=axis(y),scale=1-y/n;
+        const height=(.17+.29*random())*scale*110+5;
+        const Y=y+height,X=axis(Y)+sign*(.67+.31*random())*(1-Y/n)*124;
+        const dx=X-x;
+        // Taper each bough in two arcs and fan the needles out from
+        // both sides of its centre line, with a slight forward sweep.
+        const cx=x+dx*.51,cy=y+height*.34;
+        stroke(x,y,cx,cy,3.2,2.3,234);
+        stroke(cx,cy,X,Y,2.3,.66,224);
+        const count=Math.floor(14+scale*25);
+        for(let j=0;j<count;j++){
+          const t=(j+.5)/count;
+          const xx=x+t*dx,yy=y+height*(t*.68+.32*t*t);
+          const side=j%2?1:-1;
+          const len=(.72+.47*random())*(.45+.66*scale)*(20.-7*t);
+          const up=side*(.58+.3*random())+.33;
+          stroke(xx,yy,xx+sign*(.61-.28*side)*len,yy+up*len,
+                 1.63+random()*.92,.32+random()*.44,171+random()*83);
+        }
+        y+=18+scale*(21+20*random());
+      }
     }
   }
-  stroke(127,-4,128,253,5.4,.75,203);
-  for(const sign of [-1,1])for(let k=0;k<11;k++){
-    const y=2+k*20+random()*8;
-    const spread=(1-y/282)*(.78+random()*.22);
-    const x=128+sign*102*spread,Y=y+43*spread;
-    stroke(128,y,x,Y,2.34,.67,226);
-    for(let j=0;j<36;j++){
-      const t=j/37,xx=128+(x-128)*t,yy=y+(Y-y)*t;
-      const s=j%2?1:-1,len=(.81+.37*random())*(15-5*t);
-      stroke(xx,yy,xx+sign*(.53-s*.32)*len,yy+(s+.42)*len,
-        1.38+random()*.91,.39,158+random()*97);
-    }
-  }
-  const map=new THREE.DataTexture(bytes,n,n,THREE.RedFormat);
+  const map=new THREE.DataTexture(bytes,n,n,THREE.RGBAFormat);
   map.magFilter=THREE.LinearFilter;map.minFilter=THREE.LinearMipmapLinearFilter;
   map.generateMipmaps=true;map.needsUpdate=true;
   return map;
@@ -92,8 +112,8 @@ function makeLight(data){
           shootMask:{value:balsam()},weatherNoise:{value:weatherNoise()},weatherTime:{value:0},dusk:{value:0}};
 }
 
-function prepareSprays(g,seed){
-  const p=g.attributes.position.array;
+function prepareSprays(g,seed,foliage){
+  const p=g.attributes.position.array,parts=g.attributes.sourcePart?.array;
   const uv=new Uint8Array(p.length),random=generator(seed);
   function span(a,b){
     const x=p[a]-p[b],y=p[a+1]-p[b+1],z=p[a+2]-p[b+2];
@@ -106,9 +126,21 @@ function prepareSprays(g,seed){
     const b=a+3,c=a+6;
     const ab=span(a,b),bc=span(b,c),ca=span(c,a),key=random()*256;
     const tip=ab<bc&&ab<ca?c:bc<ca?a:b;
-    place(tip,128,255,key);
-    place(tip===a?b:tip===b?c:a,0,0,key);
-    place(tip===a?c:tip===b?a:b,255,0,key);
+    const l=tip===a?b:tip===b?c:a,r=tip===a?c:tip===b?a:b;
+    if(foliage&&(!parts||(parts[a/3]>=2&&parts[a/3]<=4))){
+      // Give the fronds a little room to fork beyond the original
+      // straight sides. The base remains centred on the supporting twig.
+      const spread=1.39+key*.00052;
+      const lean=(key%19-9)*.083,reach=.86+(key%29)*.014;
+      for(let j=0;j<3;j++){
+        const u=p[l+j],v=p[r+j],mid=.5*(u+v),w=.5*(v-u);
+        const stem=p[tip+j]-mid;
+        p[l+j]=mid-spread*w-.055*stem;
+        p[r+j]=mid+spread*w-.055*stem;
+        p[tip+j]=mid+reach*stem+lean*w;
+      }
+    }
+    place(tip,128,255,key);place(l,0,0,key);place(r,255,0,key);
   }
   g.setAttribute('sprig',new THREE.BufferAttribute(uv,3,true));
 }
@@ -125,7 +157,7 @@ function illuminate(exterior,data,uniforms){
       // The original pine sprays share some corners. Expand after attaching
       // the bake so each triangle keeps its own stem, tip and random key.
       node.geometry=g.index?g.toNonIndexed():g;
-      prepareSprays(node.geometry,1042+i*13);
+      prepareSprays(node.geometry,1042+i*13,types[i]==='EVERGREEN');
       // Blend cut edges over the sky and opaque terrain, before falling snow.
       node.renderOrder=types[i]==='BOUGH_SNOW'?902:901;
     }
@@ -168,7 +200,7 @@ export async function createWoodland(scene,release,roomBase){
     for(const indices of surface.triangles)terrain.push(indices.map(i=>vertices[i]));
   }
   const snowfall=createSnowfall(scene,roofs,terrain);
-  winterCanopy(exterior,uniforms,snowfall.groundHeight,generator(7828),specimens);
+  winterCanopy(exterior,uniforms,snowfall.groundHeight,generator(7828),specimens,prepareSprays);
   return {
     surfaces,exterior,
     setDusk(t){uniforms.dusk.value=t;snowfall.setDusk?.(t);},

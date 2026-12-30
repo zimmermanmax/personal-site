@@ -253,6 +253,20 @@ float paneLight(vec3 p,vec3 ray,float rough){
  float bars=1.-smoothstep(.0,.12+blur,min(rail,stile));
  return aperture*(1.-.85*bars/(1.+6.*blur))*(side?vAccess.b:vAccess.g);
 }
+
+// The brass reflectors are 40 mm deep. Integrate a horizontal strip
+// over its apparent angle. Separate the receiver normal and the cosine
+// at the emitter so shadows do not climb onto the shelf above it.
+float stripIrradiance(vec3 L, vec3 N, vec2 aim, float span){
+  float r2=.0026+dot(L.yz,L.yz);
+  float e=L.x-span, f=L.x+span;
+  float arc=f*inversesqrt(f*f+r2)-e*inversesqrt(e*e+r2);
+  L.x-=clamp(L.x,-span,span);
+  float inv=inversesqrt(.001+dot(L,L));
+  float receive=.13+.87*max(0.,dot(L,N)*inv);
+  float beam=max(0.,dot(L.yz,aim)*inv);
+  return receive*beam*arc/(.028+r2);
+}
 void main(){
  vec3 p=vP,N=normalize(vN)*(gl_FrontFacing?1.:-1.),V=normalize(cameraPosition-p);
  int k=int(vKind+.5);float r=clamp(vStyle.r,.105,.98),metal=vStyle.g,seed=vStyle.w,axis=vStyle.b*255.;
@@ -350,11 +364,21 @@ void main(){
   uv*=k==1?vec2(.295,1.29):vec2(.485,1.82);uv+=vec2(seed,seed*3.45);
   vec3 grainTex=texture2D(oak,uv).rgb;
   vec3 relief=texture2D(oakNormal,uv).rgb*2.-1.;
-  float pattern=marble(uv*vec2(6.,56.))-.5;
+  // Value noise has a different footprint across the timber than along
+  // it. Filter the three bands separately in the board's own coordinates.
+  vec2 spanUV=max(abs(dFdx(uv)),abs(dFdy(uv)));
+  vec3 bands=vec3(1.);
+  float rings=1.;
+  if(k==2&&p.z<0.&&p.z> -8.4&&p.x>0.&&p.x<9.&&p.y>0.&&p.y<6.4){
+   vec3 cells=max(spanUV.x*vec3(6.,19.,54.),spanUV.y*vec3(56.,125.,390.));
+   bands=inversesqrt(1.+.38*cells*cells);
+   rings=1.-smoothstep(.94,5.4,443.*footprint);
+  }
+  float pattern=bands.x*(marble(uv*vec2(6.,56.))-.5);
   float wear=marble(uv*vec2(1.85,4.6))-.5;
-  float fibre=marble(uv*vec2(54.,390.))-.5;
+  float fibre=bands.z*(marble(uv*vec2(54.,390.))-.5);
   float g=clamp(.45+dot(grainTex,vec3(1.04,2.17,.67))+.24*pattern+.22*wear+nearDetail*.18*fibre,.47,1.63);
-  float curl=marble(uv*vec2(19.,125.)+1.6*vec2(wear,.13*pattern))-.5;
+  float curl=bands.y*(marble(uv*vec2(19.,125.)+1.6*vec2(wear,.13*pattern))-.5);
   float latewood=sin(uv.y*365.+.65*pattern+1.42*wear);
   float filtered=1.-smoothstep(.5,2.85,fwidth(uv.y*365.));
   float contrast=k==1?.53:.672;
@@ -366,7 +390,7 @@ void main(){
   float cut=smoothstep(.92,.999,abs(dot(N,woodAxis)));
   vec2 ring=xy*vec2(.88,1.06)+seed*6.;
   float run=length(ring-floor(ring)-.5);
-  float sawn=sin(443.*run+wear*9.+pattern*1.95);
+  float sawn=rings*sin(443.*run+wear*9.+pattern*1.95);
   col*=1.+cut*(.072*sawn*nearDetail-.095);
   col*=k==1?mix(vec3(.687,.682,.669),vec3(.734,.695,.66),dusk):vec3(.94,1.,1.096);
   if(k==2){
@@ -628,7 +652,27 @@ void main(){
   col*=1.-soot*(.77+.21*marble(xy*14.));
  }
  light+=ember*glow+vec3(1.,.218,.028)*aperture*.31*firePower;
- if(p.z>3.||p.x>9.||p.y>6.1||p.x<-.12||p.z< -8.6||k==12)light+=sky*day*(.55+.56*max(0.,N.y));
+ // The interior visibility field does not include the south sky. The
+ // front boards stand at z=.314 and .322. The porch projects to 4.55.
+ bool siding=k==2&&p.z>.237&&p.z<.46&&p.y>.624&&p.x>-.18&&p.x<9.18&&receivingNormal.z>-.06;
+ bool masonry=(k==0||k==3)&&p.z>.25&&p.z<.45&&p.y<.635&&p.y>-.19&&p.x>-.16&&p.x<9.23;
+ bool portico=(k==2||k==3||k==0)&&p.z>2.784&&p.z<4.58&&p.y>-.19&&p.y<3.39&&abs(p.x-4.93)<2.01;
+ if(siding||masonry||portico){
+  // Diffuse sky above a snow-covered court. Integrate the occlusion of
+  // the pitched eave and the canopy, including light from the open sides.
+  float head=max(0.,9.395-.552*abs(p.x-4.5)-p.y);
+  float roof=head*inversesqrt(.49+head*head);
+  float reach=max(0.,4.55-p.z);
+  float gap=max(0.,3.31-.1305*(p.z-.26)-p.y);
+  float under=1.-gap*inversesqrt(.008+gap*gap+reach*reach);
+  float flank=1.-smoothstep(1.29,2.44,abs(p.x-4.93));
+  float shelter=flank*under*(1.-smoothstep(3.18,3.52,p.y));
+  float entry=portico?smoothstep(2.825,2.94,p.z):1.;
+  float openSky=roof*(1.-.94*shelter);
+  float court=(1.-.54*shelter)*(.228-.119*N.y);
+  float irradiance=court+openSky*(.362+.266*N.y+.082*N.x);
+  light+=sky*day*irradiance*entry;
+ }else if(p.z>3.||p.x>9.||p.y>6.1||p.x<-.12||p.z< -8.6||k==12)light+=sky*day*(.55+.56*max(0.,N.y));
  if(k==3&&p.x<.38&&abs(p.z+4.275)<.434&&p.y<.945)light*=.61;
  // Softer warm spill around the chandelier and the brass telescope.
  if(p.y>3.1){
@@ -645,9 +689,28 @@ void main(){
  // Room fill is more neutral than the direct amber sources.
  float grey=dot(col,vec3(.242,.686,.072));
  if(k==1||k==2||k==4||k==11)col=mix(col,vec3(grey),k==11?.17:.085);
+ // Preserve local contact shadows where the upper gallery lamps
+ // meet the carved return, the frame and the lip of the case.
+ if(p.y>3.51&&p.z>-.65&&p.z<0.){
+  if(abs(p.x-2.86)<1.09&&p.y<5.356){
+   vec3 arm=vec3(2.86,5.30172,-.44)-p;
+   float artWash=stripIrradiance(arm,N,vec2(.90838,-.41815),.375);
+   float shield=1.-smoothstep(.833,1.064,abs(p.x-2.86));
+   light+=vec3(1.,.791,.58)*artWash*shield*mix(.648,.432,dusk);
+  }
+  if(abs(p.x-4.925)<.643&&p.y>5.418&&p.y<5.843){
+   vec3 arm=vec3(4.925,5.8,-.54)-p;
+   float wash=stripIrradiance(arm,N,vec2(.97318,-.23003),.25);
+   light+=vec3(1.,.775,.563)*wash*smoothstep(5.418,5.483,p.y)*mix(.261,.060,dusk);
+  }
+ }
  vec3 diffuse=col*light*ao*bounceGain(p,receivingNormal,k);
  vec3 F=mix(vec3(.037),col,metal);vec3 spec=mix(F,max(F,vec3(1.-.75*r)),edge*.91);
- vec3 reflectLight=reflected(reflect(-V,N),r);
+ vec3 rayToCourt=reflect(-V,N);
+ vec3 reflectLight;
+ // Reflect the existing outdoor probe on wood and stone facing the court.
+ if(siding||masonry)reflectLight=measured(rayToCourt,vec3(0.),19.,smoothstep(.31,.65,r),ggxRegion(2),ggxRegion(4));
+ else reflectLight=reflected(rayToCourt,r);
  float windowSpec=(specular(N,V,north,max(.42,r))*vAccess.g+specular(N,V,east,max(.42,r))*vAccess.b);
  float gloss=mix(k==1?.91:k==4?.437:k==5||k==9?.065:.34,1.29,metal);
  vec3 specL=reflectLight*gloss+sky*day*windowSpec*(.54+.42*metal);
@@ -765,6 +828,14 @@ void main(){
   vec2 pen=(delta-vec2(-.103,0.))/vec2(.31,.242);
   float mask=.697*exp(-dot(tyre,tyre))+.271*exp(-dot(spread,spread))+.125*exp(-dot(pen,pen));
   rgb*=1.-min(.924,mask);
+ }
+ // The sides of the 3–4 mm joints cannot mirror the entire court at
+ // grazing incidence. Keep their wood tone, attenuating the glint as
+ // the return recedes towards the sheathing.
+ if(siding&&vStyle.r<.47&&axis>.5&&axis<1.5&&p.z<.323){
+  float edgeDepth=(p.y<6.4?.314:.322)-p.z;
+  float recess=1.-smoothstep(.05,.65,abs(receivingNormal.z));
+  rgb=mix(rgb,min(rgb,col*sky*day*(.07+.26*exp(-245.*max(0.,edgeDepth)))),recess);
  }
  if(k==11)rgb*=deskShadow(p,dusk);
  gl_FragColor=vec4(rgb,1.);
@@ -954,8 +1025,8 @@ export async function loadInterior(meta,manifest,rig,progress){
  // of the snow. Daylight leaking between boards sparkles at a distance.
  const back=new THREE.BufferGeometry();
  back.setAttribute('position',new THREE.Float32BufferAttribute([
-   .058,6.59,.261,8.942,6.59,.261,8.942,6.925,.261,
-   4.5,9.378,.261,.058,6.925,.261],3));
+   -.117,5.852,.261,9.117,5.852,.261,9.117,6.84,.261,
+   4.5,9.39,.261,-.117,6.84,.261],3));
  back.setIndex([0,1,2,0,2,3,0,3,4]);
  const cover=new THREE.Mesh(back,new THREE.MeshBasicMaterial({color:0x241707}));
  cover.name='South gable sheathing';

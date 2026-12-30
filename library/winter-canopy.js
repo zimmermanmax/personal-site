@@ -3,7 +3,7 @@ import {applySnowMaterial} from './snow-material.js';
 
 // Ground cover follows the exported elevation and actual banks. Points and
 // triangles are batched by material, with no separate objects per plant.
-export function winterCanopy(exterior, uniforms, heightAt, random, specimens){
+export function winterCanopy(exterior, uniforms, heightAt, random, specimens, prepareSprays){
   const floor=uniforms.woodlandFloor.value.image;
   if(floor.width!==1536||!specimens)return;
   const {width:w,height:h,data}=floor;
@@ -111,6 +111,9 @@ export function winterCanopy(exterior, uniforms, heightAt, random, specimens){
     geometry.setAttribute('sourcePart',new THREE.BufferAttribute(role,1));
     geometry.setAttribute('lightSample',new THREE.BufferAttribute(illumination,1));
     geometry.computeVertexNormals();
+    // A single prepared spray attribute per specimen serves the entire
+    // grove. Trunks and silver birch twigs keep their original outlines.
+    prepareSprays(geometry,1384+stock.length*131,true);
     stock.push({geometry,instances:[]});
   }
   function fir(x,y,z,H,near=false){
@@ -129,6 +132,7 @@ export function winterCanopy(exterior, uniforms, heightAt, random, specimens){
       if(!instances.length)continue;
       const trees=new THREE.InstancedMesh(geometry,mat,instances.length);
       trees.name='Woodland · return of the distant trees';
+      trees.renderOrder=900.5;
       instances.forEach((m,i)=>trees.setMatrixAt(i,m));
       trees.raycast=()=>{};
       exterior.add(trees);
@@ -191,15 +195,22 @@ export function winterCanopy(exterior, uniforms, heightAt, random, specimens){
     const x=-6+i*1.53+random(),z=46+random()*7;
     fir(x,ridge(x,z)-.09,z,6.4+random()*9.2);
   }
-  // Snow gathers on the sheltered side of the main trunks by the two
-  // windows. Coordinates are the original broad root flares in the grove.
+  // Wind packs a low skirt against the root flares. These are centres
+  // and radii from the original trunk meshes around the house and drive.
   const shoulders=[[1.3,-12.6,.49],[12.8,-8.8,.52],[-2,-12.4,.31],
-    [-4.8,7,.39],[-8.8,-7.8,.47],[-2.6,12.3,.34],[12.1,18.5,.41]];
+    [-4.8,7,.39],[-8.8,-7.8,.47],[-2.6,12.3,.34],[12.1,18.5,.41],
+    [10.1,11.2,.18],[-1.8,9.7,.14],[-1.38,5.8,.30],[-4.16,7.99,.36],
+    [11.61,2.5,.54],[14.39,-2.8,.50],[-5.5,17.3,.17],[-3.4,22,.35],
+    [-6.4,3.5,.15],[-6.4,-3.7,.10],[-3,-17,.10],[-7.7,-16.5,.27],
+    [-9.23,7.79,.36],[-8.35,5.42,.16],[-9.3,2.7,.16],[-8.31,.28,.17],
+    [-10.4,-1.5,.39],[-6.96,7.79,.12],[-6,15.1,.24],[-7.2,12.38,.15]];
   for(const [x,z,r] of shoulders){
     const y=terrain(x,z);
     if(y===null)continue;
-    mound(x-.036,y-.018,z+.019,1.54*r,.19);
-    mound(x+.11,y-.009,z-r*.42,r,.16);
+    const skirt=.22+1.16*r;
+    shadow(x,z,skirt*1.33,.79,.10);
+    mound(x-.18*r,y-.019,z+.09*r,1.17*skirt,.185);
+    mound(x+.38*r,y-.011,z-.56*r,skirt*.78,.178);
   }
   plant();
   for(const m of [drift,reed,twig,edge])m.finish();

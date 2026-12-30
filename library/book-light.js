@@ -2,12 +2,25 @@
 // stays below the colour and tone-mapping stages of the standard material.
 import * as THREE from 'three';
 import { deskShadow } from './desk-shadow.js';
-import { BOOK_BOUNCE, BOOK_INCIDENCE } from './book-bounce.js';
+import { BOOK_BOUNCE, BOOK_INCIDENCE, BOOK_FILL } from './book-bounce.js';
 import { reflectedLight } from './probe.js';
 
 const rows=new Map(Object.keys(BOOK_BOUNCE).map((id,i)=>[id,i]));
-const bytes=Uint8Array.from(atob(BOOK_INCIDENCE),c=>c.charCodeAt(0));
-const field=new THREE.DataTexture(bytes,7,rows.size);
+// The first seven texels hold the original four direct emitters. The
+// other two sets of seven store a diffuse exposure field in stops.
+// Interleave in the same linear texture so far and near meshes cannot
+// disagree, and so no extra texture unit or network request is needed.
+const rays=Uint8Array.from(atob(BOOK_INCIDENCE),c=>c.charCodeAt(0));
+const fill=atob(BOOK_FILL);
+const bytes=new Uint8Array(rows.size*21*4);
+for(let i=0,n=0;i<rows.size;i++){
+  let start=i*84;
+  bytes.set(rays.subarray(i*28,i*28+28),start);
+  for(let j=start+28;j<start+84;j+=4){
+    bytes[j]=fill.charCodeAt(n++);bytes[j+1]=fill.charCodeAt(n++);bytes[j+2]=fill.charCodeAt(n++);bytes[j+3]=255;
+  }
+}
+const field=new THREE.DataTexture(bytes,21,rows.size);
 field.minFilter=field.magFilter=THREE.LinearFilter;
 field.needsUpdate=true;
 const roomRadiance={value:null},ready={value:false};
@@ -123,7 +136,30 @@ vec2 stripBinding(vec3 d,vec3 n,vec3 axis,float alpha){
   float lobe=1./(1.+miss/(radius*radius));
   return beam*vec2(.19+.81*max(0.,cosine),lobe*lobe*smoothstep(-.06,.12,cosine));
 }
+
+// The brass reflectors are 40 mm deep. Integrate a horizontal strip
+// over its apparent angle. Separate the receiver normal and the cosine
+// at the emitter so shadows do not climb onto the shelf above it.
+float stripIrradiance(vec3 L, vec3 N, vec2 aim, float span){
+  float r2=.0026+dot(L.yz,L.yz);
+  float e=L.x-span, f=L.x+span;
+  float arc=f*inversesqrt(f*f+r2)-e*inversesqrt(e*e+r2);
+  L.x-=clamp(L.x,-span,span);
+  float inv=inversesqrt(.001+dot(L,L));
+  float receive=.13+.87*max(0.,dot(L,N)*inv);
+  float beam=max(0.,dot(L.yz,aim)*inv);
+  return receive*beam*arc/(.028+r2);
+}
 uniform sampler2D bindingDirect;
+vec3 bindingFill(float ordinate,float hour){
+  vec2 dayCoord=vec2((ordinate+7.5)/21.,vBookPoint.w);
+  vec2 darkCoord=vec2((ordinate+14.5)/21.,vBookPoint.w);
+  vec3 fill;
+  if(hour<.0001)fill=texture2D(bindingDirect,dayCoord).rgb;
+  else if(hour>.9999)fill=texture2D(bindingDirect,darkCoord).rgb;
+  else fill=mix(texture2D(bindingDirect,dayCoord).rgb,texture2D(bindingDirect,darkCoord).rgb,hour);
+  return exp2((fill-128./255.)*(255./82.));
+}
 `;
 
 export function finishLighting(shader,hour,held,pressed,frame){
@@ -181,8 +217,9 @@ export function finishLighting(shader,hour,held,pressed,frame){
     vec4 transmission=vec4(1.);
     float lip=1.;
     vec3 gain=vec3(0.);
-    vec3 envelope=vec3(1.);
-    float wash=0.,ember=0.;
+    vec3 envelope=vec3(1.),exposure=vec3(1.);
+    float wash=0.,ember=0.,gallerySpec=0.;
+    vec3 galleryDiffuse=vec3(0.);
     bool stacked=false;
     ${held?`
       // A soft inspection key keeps both the front and reverse legible.
@@ -196,6 +233,7 @@ export function finishLighting(shader,hour,held,pressed,frame){
         float skyMask=1.-(1.-transmission.y)*mix(.54,.16,bindingHour);
         outgoingLight*=.86*skyMask*transmission.x;
         gain=.74*vBookLight.rgb;
+        exposure=bindingFill(0.,bindingHour);
       }else{
         bool west=vBookLight.w>0.;
         float base=abs(vBookLight.w);
@@ -217,7 +255,10 @@ export function finishLighting(shader,hour,held,pressed,frame){
         // R and G record separate visible sky integrals, B includes traced
         // warm sources, and A tracks the real fire oscillator independently.
         float ordinate=clamp((rise-.007)/.052,0.,6.);
-        vec4 direct=texture2D(bindingDirect,vec2((ordinate+.5)/7.,vBookPoint.w))*vec4(1.10,.32,.36,.07);
+        vec4 direct=texture2D(bindingDirect,vec2((ordinate+.5)/21.,vBookPoint.w))*vec4(1.10,.32,.36,.07);
+        // Both diffuse returns and practical lights cross the shelf lip.
+        // Foil glints and parallax-correct room reflections remain independent.
+        exposure=mix(vec3(1.),bindingFill(ordinate,bindingHour),.58+.42*facing);
         float sidelight=west?-bookN.z:bookN.x;
         float sunlight=direct.x+direct.y+.262*sidelight*(west?direct.x:direct.y);
         float openEnd=smoothstep(.30,.98,sunlight);
@@ -268,7 +309,23 @@ export function finishLighting(shader,hour,held,pressed,frame){
         }
         visibility*=.57+.43*min(reveal,headLight);
         roomWindow*=.38+.62*openEnd;
-      }`}
+      }
+
+      // The upper south case terminates at a brass picture light.
+      // Use its actual reflector for both the diffuse pool and glints
+      // on the letterpress. Neither should be cast onto lower shelves.
+      if(loc.y>5.415 && abs(loc.x-4.925)<.643 && loc.z>-.585 && loc.z<0.){
+        vec3 lampVector=vec3(4.925,5.8,-.54)-loc;
+        float falloff=smoothstep(5.415,5.47,loc.y);
+        float flux=stripIrradiance(lampVector,bookN,vec2(.97318,-.23003),.25)*falloff;
+        // The shade masks the strip at the ends. Its polished reflector
+        // concentrates light on the narrow band under its centre.
+        float centreOfBeam=1.-smoothstep(.184,.447,abs(lampVector.x));
+        galleryDiffuse=vec3(1.,.775,.563)*flux*mix(.378,.078,bindingHour)*(1.+1.78*centreOfBeam);
+        lampVector.x-=clamp(lampVector.x,-.25,.25);
+        gallerySpec=falloff*bookShade(lampVector,bookN,axis,alpha,.035).y;
+      }
+`}
     vec2 deskLamp=bookShade(vec3(4.73,1.282,-4.12)-loc,bookN,axis,alpha,.164)*transmission.z;
     vec2 armchair=bookShade(vec3(3.151,1.110,-3.022)-loc,bookN,axis,alpha,.137)*transmission.w;
     vec2 chandelier=bookShade(vec3(4.,4.,-4.)-loc,bookN,axis,alpha,.41);
@@ -296,6 +353,9 @@ export function finishLighting(shader,hour,held,pressed,frame){
         spec+=radiance/(1.+.32*radiance)*weight*(1.32+.58*foil);
       }`:''}
     outgoingLight+=material.diffuseColor*gain*transmission.x;
+    outgoingLight*=exposure;
+    outgoingLight+=galleryDiffuse*material.diffuseColor;
+    spec+=vec3(1.,.775,.563)*gallerySpec*mix(2.56,.602,bindingHour);
     outgoingLight+=spec*fresnel*polish*visibility*transmission.x*lip;
     outgoingLight*=envelope;
     if(stacked)outgoingLight*=mix(vec3(1.,1.06,1.13),vec3(.493,.584,.646),bindingHour);

@@ -231,8 +231,9 @@ export function heldBook(book,slot){
       }));
     }else jobs.push(originalMark());
   }
-  if(slot&&(slot.wall==='West'||slot.wall==='Desk'||(slot.wall==='South'&&slot.case===0))){
-    jobs.push(fetch('./fireside/files/volumes/'+encodeURIComponent(id)+'.json').then(r=>{
+  if(slot){
+    const base=slot.wall==='South'&&slot.case!==0?'./assets/gallery34/':'./fireside/files/volumes/';
+    jobs.push(fetch(base+encodeURIComponent(id)+'.json').then(r=>{
       if(!r.ok)throw new Error('Binding packet unavailable');
       return r.json();
     }).then(async packet=>{

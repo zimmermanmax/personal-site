@@ -1,4 +1,5 @@
 import {PRESS} from './binding-index.js';
+import {printVersion} from './shelf-press.js';
 import {readGrade} from './develop.js';
 import * as THREE from 'three';
 import {readInterior,loadInterior} from './interior.js';
@@ -214,7 +215,7 @@ function libraryBoard(book,large=false){
   tile.title='Original library illustration for '+book.title+'. Publisher cover unavailable.';
   tile.setAttribute('aria-hidden','true');
   Object.assign(tile.style,{border:'none',backgroundRepeat:'no-repeat',
-    backgroundImage:'url("./assets/bindings-v33/'+sheet+'.webp?v=33")',
+    backgroundImage:'url("./assets/bindings-v33/'+sheet+'.webp?v='+printVersion(sheet)+'")',
     backgroundSize:(100*W/w)+'% '+(100*H/h)+'%',
     backgroundPosition:(100*x/(W-w))+'% '+(100*y/(H-h))+'%'});
   if(!large)return tile;
@@ -459,6 +460,20 @@ async function initialize(){
     }
     const openBook=selected;ready=true;
     if(!enterPlace(destination))enterPlace('entrance');
+    // The comparison viewer can request a fixed bookcase or alternate
+    // angle. These positions are for the non-interactive frame only.
+    // A normal visit still opens at the selected walkable location.
+    if(window.self!==window.top&&parameters.get('compare')==='1'){
+      const name=parameters.get('study');
+      const studies={"western-walk":[[2.73,1.59,1.927],[0.3,1.59,1.927]],"western-bay":[[2.73,6.88,1.927],[0.3,6.88,1.927]],"gallery-walk":[[2.47,1.59,4.545],[0.31,1.59,4.545]],"gallery-bay":[[2.47,6.82,4.545],[0.31,6.82,4.545]],"south-walk":[[1.165,2.388,1.392],[1.072,0.3,1.392]],"south-east":[[1.953,2.47,4.57],[1.07,0.31,4.57]],"south-west":[[4.912,2.42,4.73],[4.912,0.36,4.73]],"stack":[[3.88,3.53,1.655],[3.815,4.11,0.798]],"rail-western-bay":[[2.73,6.88,1.927],[0.3,6.88,1.927]],"rail-gallery-bay":[[2.47,6.82,4.545],[0.31,6.82,4.545]],"study":[[4.02,2.61,1.57],[1.64,4.24,1.09]],"collectibles":[[1.26,0.744,1.72],[0.175,1.092,1.64]],"knight":[[3.337,6.361,1.381],[2.64,6.973,0.743]],"alcove":[[5.887,6.733,1.472],[3.14,6.358,1.211]],"dusk-folio":[[3.953,2.693,1.513],[4.224,4.16,0.936]],"dusk-grate":[[2.38,3.006,1.34],[0.359,4.306,0.809]]};
+      if(Object.hasOwn(studies,name)){
+        const [[x,y,z],[u,v,w]]=studies[name];
+        setLadderY(name.startsWith('rail-')?6.1:7.6);
+        mechanisms.setLadderY(getLadderY());refreshMechanisms();
+        camera.position.set(x,z,-y);setLook([u,w,-v]);
+        camera.updateMatrixWorld();
+      }
+    }
     review.ready(renderer,()=>({feet:{...feet},camera:camera.position.toArray(),seated,ladderMode,ladderY:getLadderY(),dynamicResolution:optics.moving,samples:optics.count,renderScale:optics.scale,traceQuality:optics.quality,mechanisms:{...mechanisms.current}}));
     $('load-progress').value=100;$('loading').hidden=true;
     if(openBook!==null)selectBook(openBook);requestAnimationFrame(frame);

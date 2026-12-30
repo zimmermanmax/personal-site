@@ -92,7 +92,7 @@ const vertexShader = /* glsl */`
   #endif
   varying vec2 vLight;
   varying vec3 vPoint, vNorm;
-  #if defined(EVERGREEN) || defined(BOUGH_SNOW)
+  #if defined(EVERGREEN) || defined(BOUGH_SNOW) || defined(TRANSPLANT)
     attribute vec3 sprig;
     varying vec3 vSprig;
   #endif
@@ -109,7 +109,7 @@ const vertexShader = /* glsl */`
       vRole=sourcePart;
     #endif
     vLight=vec2(mod(lightSample,16.),floor(lightSample/16.))/15.;
-    #if defined(EVERGREEN) || defined(BOUGH_SNOW)
+    #if defined(EVERGREEN) || defined(BOUGH_SNOW) || defined(TRANSPLANT)
       vSprig=sprig;
     #endif
     #ifdef USE_NORMALMAP
@@ -163,7 +163,7 @@ const parameters=/* glsl */`
   uniform sampler2D woodlandFloor;
   varying vec3 vPoint, vNorm;
   varying vec2 vLight;
-  #if defined(EVERGREEN) || defined(BOUGH_SNOW)
+  #if defined(EVERGREEN) || defined(BOUGH_SNOW) || defined(TRANSPLANT)
     varying vec3 vSprig;
   #endif
   #ifdef USE_NORMALMAP
@@ -210,9 +210,13 @@ const surface=/* glsl */`
         float weathered = smoothstep(.013,.14,ground.b + (drift-.5)*.062);
         float beach=smoothstep(-.294,-.16,p.y + .042*(drift-.5));
         snow=.99 * max(weathered,beach);
-        cover*=.89+.155*drift+.082*(granular.r-.5);
-        n=normalize(mix(n,vec3(0.,1.,0.),.58)+vec3(rolling.gb-.5,0.).xzy*.15+
-                    vec3(granular.rg-.5,0.).xzy*.07);
+        // Shallow wind ridges crossing the broader drifts. The slope
+        // perturbs warm direct light and cool skylight together.
+        vec2 wind=vec2(dot(p.xz,vec2(.82,.57)),dot(p.xz,vec2(-.57,.82)));
+        float ripple=haze(wind*vec2(4.85,1.23))-.5;
+        cover*=.878+.172*drift+.067*ripple+.07*(granular.r-.5);
+        n=normalize(mix(n,vec3(0.,1.,0.),.49)+vec3(rolling.gb-.5,0.).xzy*.205+
+                    vec3(granular.rg-.5,0.).xzy*.054+vec3(.163,0.,.113)*ripple);
         #ifdef GRAVEL
           // Stop resolving individual bits of gravel before they
           // cover less than a pixel, particularly at grazing angles.
@@ -227,9 +231,14 @@ const surface=/* glsl */`
           albedo*=.71;
           n=normalize(mix(bump,n,snow));
         #endif
-        float grounded=smoothstep(.28,.71,sunSky.y);
-        sunSky*=.49+.51*grounded;
-        sheen=.014*snow;
+        // A small amount of the neighbouring sun reaches shaded snow
+        // through the surface. The original bake keeps the contact edge.
+        vec2 nearby=textureLod(woodlandFloor,uv,2.35).rg;
+        float grounded=smoothstep(.18,.69,sunSky.y);
+        sunSky.x=mix(sunSky.x,nearby.x,.085*snow*grounded);
+        sunSky.y*=.64+.36*grounded;
+        sunSky.x*=.24+.76*grounded;
+        sheen=.023*snow;
       #endif
       #ifdef STONE
         vec3 grit=grain(p.xz*29.+vec2(p.y*14.,-p.y*26.));
@@ -257,11 +266,11 @@ const surface=/* glsl */`
         #endif
         float rim=smoothstep(.29,.77,normalize(vNorm).y+.39*(moisture-.5));
         snow=rim*smoothstep(.26,.65,.4*fleck+.6*moisture);
-        snow=max(snow,.64*(1.-smoothstep(-.107,.115,p.y+.24*(moisture-.5))));
+        snow=max(snow,(.24+.50*rim)*(1.-smoothstep(-.107,.115,p.y+.24*(moisture-.5))));
         albedo*=.73+.27*smoothstep(-.10,.69,p.y);
         wrap=.06;
       #endif
-      #if defined(EVERGREEN) || defined(BOUGH_SNOW)
+      #if defined(EVERGREEN) || defined(BOUGH_SNOW) || defined(TRANSPLANT)
         // Distances to the three sides of the spray in screen pixels.
         // Even a solid mip must keep the fractional silhouette of a twig.
         vec3 edge=vec3(vSprig.x-(128./255.)*vSprig.y,
@@ -273,22 +282,35 @@ const surface=/* glsl */`
         // cluster of overlapping needles, even along its outer edge.
         alpha=fill.x*fill.y*fill.z;
       #endif
-      #ifdef EVERGREEN
+      #if defined(EVERGREEN) || defined(TRANSPLANT)
         float y=vSprig.y;
         vec2 st=vec2(vSprig.z>.5?vSprig.x:1.-vSprig.x,y);
         st.y+=.027*(vSprig.z-.5);
-        float mask=texture2D(shootMask,st,.46).r;
-        float aa=smoothstep(.014,.12,span.z);
+        vec4 fans=texture2D(shootMask,st,.02);
+        float mask=fans[int(fract(vSprig.z*1.976)*3.98)];
+        float aa=smoothstep(.045,.28,max(span.z,.72*max(span.x,span.y)));
         float coverage=smoothstep(.22-.12*aa,.68-.29*aa,mask);
         // Keep the stem opaque. Integrate the tapered side needles over
         // a narrow interval around the original mask's clipping point.
-        float mid=.292-.151*aa;
-        alpha*=smoothstep(mid-.145,mid+.110,mask);
-        if(alpha<.12)discard;
+        float mid=.321-.191*aa;
+        alpha*=smoothstep(mid-mix(.216,.089,aa),mid+mix(.222,.119,aa),mask);
+
+        // At distance the mip can collapse a whole cluster to one
+        // shade. Use projected area to preserve the spaces between
+        // needles. This determinant is the reciprocal of twice its
+        // screen area in pixels, independent of the camera's roll.
+        float invArea=abs(dx.x*dy.y-dx.y*dy.x);
         alpha*=1.+.59*(1.-alpha);
+        alpha*=1.-.31*smoothstep(.010,.055,invArea);
+        #ifdef TRANSPLANT
+          if(vRole<1.5||vRole>5.5)alpha=1.;
+        #endif
+        if(alpha<.15)discard;
+      #endif
+      #ifdef EVERGREEN
         float tip=1.-smoothstep(.75,1.,y);
-        float shade=.69+.64*vSprig.z;
-        albedo*=shade*vec3(.92,1.09,1.06)*(.70+.49*coverage);
+        float shade=.74+.58*vSprig.z;
+        albedo*=shade*vec3(.92,1.09,1.06)*(.68+.565*coverage);
         float frost=haze(p.xz*4.1+vec2(.8,-.75)*p.y);
         float pockets=frost+.17*(vSprig.z-.5)+.13*abs(n.y);
         float distant=smoothstep(2.5,15.,length(p-cameraPosition));
@@ -296,8 +318,9 @@ const surface=/* glsl */`
         wrap=.39;
       #endif
       #ifdef BOUGH_SNOW
-        float mask=texture2D(shootMask,vSprig.xy,.43).r;
-        alpha*=smoothstep(.021,.242,mask);
+        vec4 fans=texture2D(shootMask,vSprig.xy,.24);
+        float mask=dot(fans,vec4(.25));
+        alpha*=smoothstep(.074,.318,mask);
         if(alpha<.12)discard;
         alpha*=1.+.59*(1.-alpha);
         float crystal=haze(p.xz*10.+p.y);
@@ -318,7 +341,7 @@ const surface=/* glsl */`
         float branch=haze(p.xz*5.+p.y*1.8);
         wrap=.3;
         albedo=vec3(.083,.052,.031);
-        if(vRole>1.5)albedo=vec3(.042,.075,.048)*(.46+vRole*.14);
+        if(vRole>1.5)albedo=vec3(.042,.075,.048)*(.46+vRole*.14)*(.74+.39*coverage);
         if(vRole>4.5)snow=.89-.34*smoothstep(4.,20.,length(p-cameraPosition));
         if(vRole>5.5){snow=0.;albedo=vec3(.315,.274,.208);}
         albedo*=.68+.65*branch;
@@ -333,11 +356,23 @@ const surface=/* glsl */`
       float visible=clamp(sunSky.y,0.,1.);
       float cosSun=max(0.,(dot(n,sunDir)+wrap)/(1.+wrap));
       float up=n.y*.5+.5;
+      #if defined(EVERGREEN) || defined(TRANSPLANT)
+        // Each spray describes a volume of thin, translucent needles.
+        // Its back gains some diffuse light through the sunlit side.
+        cosSun=mix(cosSun,.25+.58*abs(dot(n,sunDir)),.45);
+        up=mix(up,.56,.36);
+      #endif
       vec3 ambient=mix(vec3(.155,.146,.140),vec3(.325,.443,.633),up);
       vec3 cloudy=mix(vec3(.021,.026,.046),vec3(.088,.128,.208),up);
       vec3 bounce=mix(ambient,cloudy,dusk)*(.25+.75*visible);
       vec3 sunlight=vec3(1.25,1.092,.806)*exposed*cosSun;
       vec3 direct=mix(sunlight,sunlight*.013,dusk);
+      #if defined(TERRAIN) || defined(DRIFT)
+        // Fresh snow keeps the blue of open sky in shade. Sunlit facets
+        // take their warmer colour directly from the same sun as the trees.
+        bounce*=mix(vec3(1.),vec3(.88,.93,1.02),snow*(1.-dusk));
+        direct*=mix(vec3(1.),vec3(1.08,1.046,1.01),snow*(1.-dusk));
+      #endif
       float interior=windowLight();
       vec3 radiance=albedo*(bounce*mix(1.,.51,interior)+direct*mix(1.,.213,interior));
       radiance+=vec3(.97,.91,.83)*sheen*exposed*pow(max(0.,dot(normalize(sunDir+eye),n)),12.);
@@ -352,7 +387,7 @@ export function applySnowMaterial(material, uniforms, type) {
   const features=type.split(' ').map(k=>'#define '+k+'\n').join('');
   const fragment=features+atmosphere+parameters+(type==='WATER'?creek:'')+surface;
   material.alphaToCoverage=false;
-  if(type==='EVERGREEN'||type==='BOUGH_SNOW'){
+  if(type==='EVERGREEN'||type==='BOUGH_SNOW'||type==='TRANSPLANT'){
     // Keep depth writes and opaque ordering. RGB gets fractional needle
     // coverage, while the history mask in alpha stays static.
     material.blending=THREE.CustomBlending;
@@ -366,6 +401,6 @@ export function applySnowMaterial(material, uniforms, type) {
     shader.vertexShader=features+vertexShader;
     shader.fragmentShader=fragment;
   };
-  material.customProgramCacheKey=()=> 'winter-woodland-v28-'+type;
+  material.customProgramCacheKey=()=> 'winter-woodland-v34-'+type;
   material.needsUpdate=true;
 }

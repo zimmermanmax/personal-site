@@ -6,6 +6,12 @@ import * as THREE from 'three';
 const vertex=`
 varying vec2 at;
 void main(){at=position.xy*.5+.5;gl_Position=vec4(position.xy,0.,1.);}`;
+// Native history is centred on the display. Move just the current
+// sample back by the optical shift before reading its linear colour.
+const trackingVertex=`
+uniform vec2 exposureShift;
+varying vec2 at;
+void main(){at=position.xy*.5+.5-exposureShift;gl_Position=vec4(position.xy,0.,1.);}`;
 const cameraSpace=`
 varying vec2 at;
 uniform vec2 px,plane,lens,shift,quality;
@@ -144,16 +150,16 @@ vec4 traceReflection(){
  if(facing<.085)return vec4(0.);
  vec3 ray=reflect(incident,up);
  vec3 side=normalize(cross(up,ray)+vec3(.000001,0.,0.));
- vec2 seed=gl_FragCoord.xy;
- // Interleave opposing slopes across each 2x2 group. Every group
- // spans the roughness cone even on the first frame after a teleport.
- vec2 block=floor(seed*.5);
- float spin=fract(52.982*fract(dot(block,vec2(.06711056,.00583715))));
- vec2 parity=mod(floor(seed),2.);
- float turn=fract(spin+.5*parity.x+.75*parity.y);
- float angle=6.2831853*(turn+.25*quality.x);
- float radius=fract(dot(seed,vec2(.75487767,.56984029))+.375*quality.x);
- ray=normalize(ray+.313*finish.y*sqrt(radius)*(cos(angle)*side+sin(angle)*cross(side,ray)));
+ // Project most of the material lobe into the source mip. Integrate
+ // a much smaller aperture at the receiver to retain occlusion. Pair
+ // opposite rays at each of the four phases and allow only a smooth
+ // world-space rotation, so camera travel cannot reroll the pattern.
+ vec2 parity=mod(floor(gl_FragCoord.xy),2.);
+ float quarter=2.*parity.x+parity.y+quality.x;
+ float turn=.125+.25*mod(quarter,4.);
+ float phase=1.570796327*quarter+.57*sin(dot(w.xz,vec2(2.57,1.856)));
+ vec3 arc=cos(phase)*side+sin(phase)*cross(side,ray);
+ ray=normalize(ray+.098*finish.y*arc);
  vec3 d=axes*ray;
  if(d.y<.039)return vec4(0.);
  // Exact perspective projection as a function of metres along the ray.
@@ -225,7 +231,7 @@ vec4 traceReflection(){
  // at that footprint instead of flickering between point samples.
  float hitZ=max(plane.x,z-ray.z*hi);
  float projected=hi*finish.y/max(.00002,2.*lens.y*px.y*hitZ);
- float level=clamp(log2(max(1.,projected*.84)),0.,4.35);
+ float level=clamp(log2(max(1.,projected*.872)),0.,4.35);
  // Restrict the contribution from the edge of a foreground silhouette.
  vec3 incoming=max(textureLod(lightMap,hit,level).rgb,vec3(0.));
  // A finite highlight rolloff prevents a single hot spark dominating
@@ -248,6 +254,7 @@ uniform vec2 small;
  uniform sampler2D previousMap;
  uniform mat4 reproject;
  uniform vec2 history;
+ uniform vec2 previousJitter;
  // Reproject a static world point into the preceding jittered view.
  // The fourth channel carries its own linear depth, or zero for moving
  // coverage. A newly exposed face cannot borrow a foreground colour.
@@ -258,7 +265,7 @@ uniform vec2 small;
   vec2 uv=.5+.5*prev.xy/prev.w;
   vec2 edge=min(uv,1.-uv);
   if(min(edge.x,edge.y)<max(px.x,px.y))return c;
-  vec4 past=textureLod(previousMap,uv,0.);
+  vec4 past=textureLod(previousMap,uv+previousJitter,0.);
   float dz=abs(prev.w-past.a);
   float threshold=.0016+.006*prev.w;
   if(past.a<.01)return c;
@@ -266,6 +273,10 @@ uniform vec2 small;
   vec2 delta=(at-uv)/px;
   float motion=length(delta);
   float keep=(1.-smoothstep(.16*threshold,threshold,dz))*history.x;
+  // Prefer the exposure closest to a real geometry sample. Screen
+  // reuse stays depth-tested, so an uncovered edge starts fresh.
+  vec2 relativePixel=fract(at/px)-.5;
+  float offCentre=dot(relativePixel,relativePixel);
   // A pan across a pine can exchange a branch and the snowy
   // background in one sample. Only camera translation gives those two
   // depths different motion. Test the difference in screen pixels.
@@ -294,8 +305,9 @@ uniform vec2 small;
   // flow. A changing highlight has a shorter memory than flat paint.
   vec3 relative=abs(c-past.rgb)/(.029+c+abs(past.rgb));
   float shiftLight=max(relative.r,max(relative.g,relative.b));
-  keep*=1.-(woodland?.112:.72)*smoothstep(.13,.65,shiftLight);
-  keep*=woodland?mix(.876,.48,smoothstep(8.,48.,motion)):mix(.77,.39,smoothstep(1.,54.,motion));
+  keep*=1.-(woodland?.107:.72)*smoothstep(.13,.65,shiftLight);
+  keep*=woodland?mix( .862,.455,smoothstep(8.,48.,motion)):mix(.742,.373,smoothstep(1.,54.,motion));
+  keep=min(woodland?.923:.86,keep*(.974+.42*offCentre));
   keep*=1.-smoothstep(64.,145.,motion);
   return mix(c,old,keep);
  }
@@ -313,7 +325,11 @@ void main(){
  float total=.055,visible=.055;
  #ifdef TRACING
   vec4 bounce=vec4(0.);
-  vec3 w0=eye+axes*unproject(at,z);
+  // The depth texture selects a geometry sample, whereas a moving
+  // exposure can land between samples. Evaluate the receiver at
+  // that texel's true centre. A subpixel offset otherwise causes
+  // wood and brass to fall outside their own height tolerance.
+  vec3 w0=eye+axes*unproject(centre(at),z);
   bool receiver=z<11.&&quality.y>.5&&polish(w0,z).x>0.;
   float received=.047;
  #endif
@@ -434,7 +450,7 @@ void main(){
   if(prior.a>1.5&&(point.z< -8.47||point.z>2.89||point.x>9.08||point.x<-.13)){
    // Reduce the old contribution as the native-resolution samples
    // converge. Bound bright glints before blending across dark needles.
-   float hold=linger*(.37+.08*(4.-count));
+   float hold=linger*(.443+.134*(4.-count));
    vec3 carried=min(prior.rgb,c*2.5+.12);
    c=mix(c,carried,hold);
   }else if(prior.a>0.)c=mix(c,entering,linger);
@@ -470,7 +486,9 @@ export function createOptics(renderer){
  if(!renderer.extensions.has('EXT_color_buffer_float'))return direct;
  const low=navigator.deviceMemory<=4;
  const lean=matchMedia('(pointer: coarse), (max-width: 760px)').matches||low;
- // Both resolutions use this pair. A fresh camera cut, changed scene, or
+ // Keep the same two full output-resolution history surfaces while
+ // shading at the selected walk resolution. A previous subpixel
+ // sample can now land between this frame's source texels. A fresh camera cut, changed scene, or
  // switch of scale invalidates history before the next read.
  const motion=lean?null:[0,1].map(()=>new THREE.WebGLRenderTarget(1,1,{
    type:THREE.HalfFloatType,depthBuffer:false,minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter}));
@@ -531,7 +549,7 @@ function pipeline(renderer,scale,refine,traceable,motion,stop){
  function pass(fragmentShader,params,toneMapped=false){
   const uniforms=Object.fromEntries(Object.entries(params).map(([name,value])=>[name,{value}]));
   if(toneMapped)fragmentShader=display(fragmentShader,uniforms);
-  const mat=new THREE.ShaderMaterial({uniforms,vertexShader:vertex,fragmentShader,depthTest:false,depthWrite:false,toneMapped});
+  const mat=new THREE.ShaderMaterial({uniforms,vertexShader:params.exposureShift?trackingVertex:vertex,fragmentShader,depthTest:false,depthWrite:false,toneMapped});
   const draw=target=>{mesh.material=mat;renderer.setRenderTarget(target);renderer.render(mesh,screen);};
   draw.uniforms=uniforms;
   return draw;
@@ -546,8 +564,8 @@ function pipeline(renderer,scale,refine,traceable,motion,stop){
  const finish=!motion&&pass((traceable?'#define TRACING\n':'')+develop,expose,true);
  const record=refine&&pass('#define TRACING\n#define STORED\n'+develop,expose);
  const previousClip=new THREE.Matrix4(),reproject=new THREE.Matrix4(),history=pair();
- const follow=motion&&pass('#define TRACING\n#define MOVING\n'+develop,{...expose,previousMap:null,reproject,history});
- const show=motion&&pass(present,{image:null,px,jitterUV:pair(),crisp:scale<1?.24:0},true);
+ const follow=motion&&pass('#define TRACING\n#define MOVING\n'+develop,{...expose,previousMap:null,reproject,history,exposureShift:pair(),previousJitter:pair()});
+ const show=motion&&pass(present,{image:null,px,jitterUV:pair(),crisp:scale<1?.105:0},true);
  const plates=refine?offsets.map(()=>buffer({type:THREE.UnsignedByteType,minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter})):[];
  const mix=refine&&pass(reconstruct,{a:null,b:null,c:null,d:null,count:4,walking:null,walkJitter:stop.shift,linger:0,
   px,lens,shift,worldEye:surface.eye,worldAxes:surface.axes,planeOffset:offsets.map(()=>pair())},true);
@@ -590,20 +608,21 @@ function pipeline(renderer,scale,refine,traceable,motion,stop){
   renderer.info.reset();renderer.setRenderTarget(color);
   const x=p[8],y=p[9],offset=offsets[still?k:phase];
   // Smaller excursions under motion keep thin book lettering legible.
-  const jitter=still?2:motion?.817:0;
+  const jitter=still?2:motion?1.16:0;
   if(jitter){
    p[8]+=offset[0]*jitter*px.x;p[9]+=offset[1]*jitter*px.y;
    camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
   }
   shift.set(p[8],p[9]);surface.quality.set(still?k:motion?phase:0,detail);
   if(motion&&!still){
-   for(const f of motion)if(f.width!==color.width||f.height!==color.height){
-    f.setSize(color.width,color.height);valid=false;
+   for(const f of motion)if(f.width!==size.x||f.height!==size.y){
+    f.setSize(size.x,size.y);valid=false;
    }
    reproject.multiplyMatrices(previousClip,camera.matrixWorld);
    previousClip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
    history.x=valid?weight:0;
-   show.uniforms.jitterUV.value.set(.5*(p[8]-x),.5*(p[9]-y));
+   follow.uniforms.previousJitter.value.copy(follow.uniforms.exposureShift.value);
+   follow.uniforms.exposureShift.value.set(.5*(p[8]-x),.5*(p[9]-y));
   }else valid=false;
   try{renderer.render(scene,camera);}
   finally{if(jitter){

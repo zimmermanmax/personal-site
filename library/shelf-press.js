@@ -13,9 +13,13 @@ const up=new THREE.Vector3(0,1,0);
 const west=new THREE.Quaternion().setFromAxisAngle(up,-Math.PI/2);
 const identity=new THREE.Quaternion();
 const white=new THREE.Color(1,1,1);
+// A title shares its sheet with five neighbours. Refresh only
+// the sheets whose lettering changed with the contributor audit.
+const updatedPress=new Set(["covers","f1","f12","f13","f16","f20","f22","f26","f27","f3","f30","f32","f33","f35","f36","f37","f39","f40","f41","f43","f44","f46","f48","f49","f51","f54","f55","f56","f57","f58","f59","f6","f60","f61","f62","f63","f65","f71","f74","f77","f9","r0","r1","r11","r13","r16","r19","r2","r20","r21","r23","r24","r25","r29","r3","r30","r31","r32","r34","r36","r42","r6","r9","reverse"]);
+export const printVersion=name=>updatedPress.has(name)?34:33;
 function pressURL(name){
-  if(name==='reverse'||/^r[0-9]+$/.test(name))return './assets/reverses-v33/'+name+'.webp?v=33';
-  if(name==='covers'||/^f[0-9]+$/.test(name))return './assets/bindings-v33/'+name+'.webp?v=33';
+  if(name==='reverse'||/^r[0-9]+$/.test(name))return './assets/reverses-v33/'+name+'.webp?v='+printVersion(name);
+  if(name==='covers'||/^f[0-9]+$/.test(name))return './assets/bindings-v33/'+name+'.webp?v='+printVersion(name);
   if(name==='desk')return './assets/bindings-v29/desk.webp?v=29';
   return ASSETS+name+'.webp?v=28'+(name==='stamps'?'b':'');
 }
