@@ -1,0 +1,47 @@
+import * as THREE from 'three';
+
+// Ambient cube residuals in exposure stops, measured on the static room.
+// Three families of diffuse receivers, six independent normal lobes and
+// two lighting environments. No screen, camera or view selection inputs.
+export async function indirect(){
+ try{
+  const r=await fetch('./assets/light33/indirect.bin');
+  if(!r.ok)throw Error('No indirect light grid');
+  const bytes=new Uint8Array(await r.arrayBuffer());
+  const rgb=bytes[0]===31&&bytes[1]===139?new Uint8Array(await new Response(
+   new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()):bytes;
+  if(rgb.length!==138*198*86*3)throw Error('Invalid indirect light grid');
+  const rgba=new Uint8Array(138*198*86*4);
+  for(let i=0,j=0;i<rgba.length;i+=4){rgba[i]=rgb[j++];rgba[i+1]=rgb[j++];rgba[i+2]=rgb[j++];rgba[i+3]=255;}
+  const map=new THREE.Data3DTexture(rgba,138,198,86);
+  map.minFilter=map.magFilter=THREE.LinearFilter;map.generateMipmaps=false;map.needsUpdate=true;
+  return map;
+ }catch{
+  const flat=new THREE.Data3DTexture(new Uint8Array([128,128,128,255]),1,1,1);
+  flat.needsUpdate=true;return flat;
+ }
+}
+
+export const surveyCode=`
+uniform highp sampler3D indirectMap;
+vec3 offsetLight(vec3 base, float face){
+ vec3 at=(base+vec3(0.,33.*face,0.))/vec3(138.,198.,86.);
+ if(dusk>=.999)return textureLod(indirectMap,at+vec3(0.,0.,.5),0.).rgb;
+ vec3 dayLight=textureLod(indirectMap,at,0.).rgb;
+ if(dusk<=.001)return dayLight;
+ return mix(dayLight,textureLod(indirectMap,at+vec3(0.,0.,.5),0.).rgb,dusk);
+}
+vec3 bounceGain(vec3 p,vec3 normal,int k){
+ if(!(k==1||k==2||k==3||k==4||k==5||k==11||k==15||k==21))return vec3(1.);
+ float inside=1.-smoothstep(-.045,.21,p.z);
+ if(inside<=0.)return vec3(1.);
+ vec3 base=clamp(p*vec3(5.,5.,-5.),vec3(0.),vec3(45.,32.,42.))+.5;
+ base.x+=k==4?92.:(k==1||k==2)?0.:46.;
+ vec3 w=normal*normal;
+ vec3 g=vec3(0.);
+ if(w.x>.001)g+=w.x*(offsetLight(base,normal.x>=0.?0.:1.)-128./255.);
+ if(w.y>.001)g+=w.y*(offsetLight(base,normal.y>=0.?2.:3.)-128./255.);
+ if(w.z>.001)g+=w.z*(offsetLight(base,normal.z>=0.?4.:5.)-128./255.);
+ return exp2(g*(255./148.*inside));
+}
+`;

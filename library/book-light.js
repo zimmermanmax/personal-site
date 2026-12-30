@@ -126,13 +126,22 @@ vec2 stripBinding(vec3 d,vec3 n,vec3 axis,float alpha){
 uniform sampler2D bindingDirect;
 `;
 
-export function finishLighting(shader,hour,held,pressed){
+export function finishLighting(shader,hour,held,pressed,frame){
   shader.uniforms.bindingHour=hour;
   shader.uniforms.bookPulse=flame;
   const varying='varying vec4 vBookPoint; varying vec4 vBookLight;\n';
   if(held){
     shader.uniforms.bindingRoom=orientation;
     shader.uniforms.bindingReach=reach;
+    // The dialog moves and resizes the whole book to keep it clear of the
+    // controls. Undo only that translation and scale. Keep each board,
+    // endband and page in its rotated position, in real metres.
+    shader.uniforms.bindingFrame={value:frame||new THREE.Matrix4()};
+    shader.vertexShader='uniform mat4 bindingFrame; varying vec3 vHandOffset;\n'+shader.vertexShader;
+    shader.vertexShader=shader.vertexShader.replace('#include <project_vertex>',`
+      #include <project_vertex>
+      vec3 bookCentre=(viewMatrix*bindingFrame[3]).xyz;
+      vHandOffset=(mvPosition.xyz-bookCentre)/max(.00001,length(bindingFrame[0].xyz));`);
   }else{
     shader.uniforms.bindingDirect={value:field};
     Object.assign(shader.uniforms,desk.uniforms);
@@ -146,17 +155,17 @@ export function finishLighting(shader,hour,held,pressed){
       #include <project_vertex>`);
   }
   const probe=pressed?'uniform highp sampler2DArray reflectionMap; uniform bool bookProbes;\n'+
-    reflectedLight.replace(/\bvP\b/g,held?'bindingReach':'vBookPoint.xyz').replace(/\bdusk\b/g,'bindingHour'):'';
+    reflectedLight.replace(/\bvP\b/g,held?'(bindingReach+bindingRoom*vHandOffset)':'vBookPoint.xyz').replace(/\bdusk\b/g,'bindingHour'):'';
   if(pressed){
     shader.uniforms.reflectionMap=roomRadiance;
     shader.uniforms.bookProbes=ready;
   }
-  shader.fragmentShader=(held?'uniform mat3 bindingRoom; uniform vec3 bindingReach;\n':varying+desk.glsl+shelfLightCode)+optics+probe+'\n'+shader.fragmentShader;
+  shader.fragmentShader=(held?'uniform mat3 bindingRoom; uniform vec3 bindingReach; varying vec3 vHandOffset;\n':varying+desk.glsl+shelfLightCode)+optics+probe+'\n'+shader.fragmentShader;
   shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
   {
     ${held?`
-      vec3 loc=bindingReach;
-      vec3 viewRay=bindingRoom*normalize(vViewPosition);
+      vec3 loc=bindingReach+bindingRoom*vHandOffset;
+      vec3 viewRay=bindingRoom*normalize(vec3(0.,0.,.43)-vHandOffset);
       vec3 bookN=normalize(bindingRoom*normal);`:`
       vec3 loc=vBookPoint.xyz;
       vec3 viewRay=normalize(cameraPosition-loc);
@@ -229,10 +238,10 @@ export function finishLighting(shader,hour,held,pressed){
         // the overhang where a vertical case cannot face its own strip.
         if(west && loc.z> -2.72 && loc.y<2.35){
           vec2 strips=vec2(0.);
-          if(base>1.3&&base<1.5)strips=stripBinding(vec3(.313,1.752,-.655)-loc,bookN,axis,alpha);
+          if(base>1.3&&base<1.5)strips=stripBinding(vec3(.317,1.7515,-.655)-loc,bookN,axis,alpha);
           if(base>1.7&&base<1.9){
-            strips=stripBinding(vec3(.333,2.142,-1.445)-loc,bookN,axis,alpha)
-                 +stripBinding(vec3(.323,2.124,-1.958)-loc,bookN,axis,alpha);
+            strips=stripBinding(vec3(.337,2.1415,-1.445)-loc,bookN,axis,alpha)
+                 +stripBinding(vec3(.317,2.1415,-1.958)-loc,bookN,axis,alpha);
           }
           gain+=vec3(1.,.74,.48)*strips.x*.234*lamps;
           wash=strips.y;

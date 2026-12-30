@@ -14,6 +14,8 @@ const west=new THREE.Quaternion().setFromAxisAngle(up,-Math.PI/2);
 const identity=new THREE.Quaternion();
 const white=new THREE.Color(1,1,1);
 function pressURL(name){
+  if(name==='reverse'||/^r[0-9]+$/.test(name))return './assets/reverses-v33/'+name+'.webp?v=33';
+  if(name==='covers'||/^f[0-9]+$/.test(name))return './assets/bindings-v33/'+name+'.webp?v=33';
   if(name==='desk')return './assets/bindings-v29/desk.webp?v=29';
   return ASSETS+name+'.webp?v=28'+(name==='stamps'?'b':'');
 }
@@ -49,6 +51,7 @@ function loadSheet(name,fallback){
 }
 function rect(x,y,w,h,g,W,H){return [(x+g)/W,1-(y+h-g)/H,(w-g*2)/W,(h-g*2)/H];}
 function preview(role,n){
+  if(role==='reverse'||role==='priorMark')return rect(n%16*84,Math.floor(n/16)*118,84,role==='reverse'?118:84,3,1344,2006);
   if(role==='spines'){
     if(n<960)return rect(n%60*60,Math.floor(n/60)*256,60,256,3,4080,4096);
     n-=960;return rect(3600+n%4*120,Math.floor(n/4)*1024,120,1024,4,4080,4096);
@@ -60,8 +63,12 @@ function preview(role,n){
 // title needs the larger plate. Crop to the requested tile before GPU upload.
 export async function detailTile(role,index,high){
   let image,box;
-  if(high&&role!=='stamps'){
-    const spine=role==='spines',count=spine?24:16,cols=spine?12:4,w=spine?106:328,h=spine?658:512;
+  if(high&&role==='reverse'){
+    const sheet=Math.floor(index/6),cell=index%6;
+    image=await new THREE.ImageLoader().loadAsync(pressURL('r'+sheet));
+    box=[cell%3*680+4,Math.floor(cell/3)*982+4,672,974];
+  }else if(high&&role!=='stamps'){
+    const spine=role==='spines',count=spine?24:6,cols=spine?12:3,w=spine?106:680,h=spine?658:982;
     const sheet=Math.floor(index/count),cell=index%count,g=spine?3:4;
     image=await new THREE.ImageLoader().loadAsync(pressURL((spine?'s':'f')+sheet));
     box=[cell%cols*w+g,Math.floor(cell/cols)*h+g,w-2*g,h-2*g];
@@ -191,6 +198,18 @@ export function createFaces(scene,items,spineReady){
     batch('Book front and back faces '+j,largeDesk||await loadSheet('art'+j,ORIGINAL+page.file),records);
   })));
   async function decorative(front){
+    // The reverse sheet includes untouched thumbnail slots for the 18 older
+    // marks. The existing stamps sheet remains a fallback if this request fails.
+    if(!front){
+      const reverse=await loadSheet('reverse').catch(()=>null);
+      if(reverse){
+        const records=items.filter(s=>s.print.rear>=0).map(s=>({
+          s,rect:preview(s.print.fore>=0?'reverse':'priorMark',s.print.rear),front,finish:s.print.finish,stamp:true
+        }));
+        batch('Illustrative rear ornaments',reverse,records);
+        return;
+      }
+    }
     const key=front?'fore':'rear',role=front?'covers':'stamps';
     const records=items.filter(s=>s.print[key]>=0).map(s=>({s,rect:preview(role,s.print[key]),front,finish:s.print.finish,stamp:true}));
     batch(front?'Illustrative title boards':'Illustrative rear ornaments',await loadSheet(role),records);
@@ -210,34 +229,54 @@ export function createFaces(scene,items,spineReady){
   }};
 }
 
-// The shelf and held reader both use the same v21 microscopic edge maps. The
-// longitudinal phase comes from the record, so signatures do not line up across
-// adjacent copies. Fade the finer shadow in the distance to suppress moiré.
+// On the shelf and in the hand, a line of paper grain continues around both
+// corners. Use the same gathering count as the held mesh, then fade the
+// seams by projected size before they can break up into moving bands.
 export function signatures(material,held=false){
   const base=material.onBeforeCompile;
   material.onBeforeCompile=(shader,renderer)=>{
     if(!held)base.call(material,shader,renderer);
-    shader.vertexShader='varying vec2 vLeaf;\n'+shader.vertexShader;
-    if(held)shader.vertexShader='attribute vec2 paperDetail;\n'+shader.vertexShader;
-    const insert=held?'vLeaf=paperDetail;':'vLeaf=vec2(paperPhase.y,paperSpec.w<.5?position.x:position.z);';
+    shader.vertexShader='varying vec4 vLeaf;\n'+shader.vertexShader;
+    if(held)shader.vertexShader='attribute vec4 paperDetail;\n'+shader.vertexShader;
+    const insert=held?'vLeaf=paperDetail;':`
+      vec2 trim=paperSpec.w<.5?paperSpec.xz:paperSpec.zx;
+      float gatherings=max(1.,floor(.5+trim.x/(.00213+paperPhase.y*.00132)));
+      float leafStack=paperSpec.w<.5?position.x:position.z;
+      vLeaf=vec4(paperPhase.y,leafStack,gatherings,uv.x);
+      vec2 pathUV=vec2(dot(uv,vec2(paperSpec.y,trim.y))/.12,leafStack*trim.x/.064)+paperPhase;
+      pathUV.x+=fract(trim.y*5.178);
+      #ifdef USE_MAP
+        vMapUv=pathUV;
+      #endif
+      #ifdef USE_NORMALMAP
+        vNormalMapUv=pathUV;
+      #endif
+      #ifdef USE_ROUGHNESSMAP
+        vRoughnessMapUv=pathUV;
+      #endif`;
     shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n'+insert);
-    shader.fragmentShader='varying vec2 vLeaf;\n'+shader.fragmentShader;
+    shader.fragmentShader='varying vec4 vLeaf;\n'+shader.fragmentShader;
     shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`#include <map_fragment>
-      float foldTravel=vMapUv.y*(18.+13.3*vLeaf.x)+.05*sin(vMapUv.x*6.283);
-      float foldStrength=1.-smoothstep(.24,1.,fwidth(foldTravel));
+      float foldTravel=(vLeaf.y+.5)*vLeaf.z;
+      float footprint=fwidth(foldTravel);
+      float foldStrength=1.-smoothstep(.19,.81,footprint);
+      float halfStep=min(.22,.5*footprint);
       float gathering=abs(fract(foldTravel+.5)-.5);
-      float crease=(1.-smoothstep(.008,.165,gathering))*foldStrength;
-      float contact=smoothstep(.36,.50,abs(vLeaf.y));
+      float crease=(1.-smoothstep(.008,.139+halfStep,gathering))*foldStrength*.14/(.14+halfStep);
+      float swell=cos(6.283185*foldTravel)*foldStrength;
+      float contact=smoothstep(.39,.50,abs(vLeaf.y));
+      float topDust=smoothstep(.9968,1.,vLeaf.w)*(.35+.65*vLeaf.x);
       diffuseColor.rgb*=mix(vec3(1.02,1.,.974),vec3(.945,.859,.73),vLeaf.x);
-      diffuseColor.rgb*=1.-.18*crease-.25*contact; `);
+      diffuseColor.rgb*=1.-vec3(.025,.044,.071)*topDust;
+      diffuseColor.rgb*=1.-.172*crease-.028*swell-.26*contact; `);
   };
-  material.customProgramCacheKey=()=>held?'gatherings-held-28':'gatherings-shelf-28';
+  material.customProgramCacheKey=()=>held?'gatherings-held-33':'gatherings-shelf-33';
   return material;
 }
 
 // Chamfered board with broad flat faces and a fine edge to catch the shelf light.
 // Unit axes are board thickness, height and cover width respectively.
-export function boardGeometry(){
+export function boardGeometry(smooth=true){
   const verts=[],points={},g=new THREE.BufferGeometry(),sign=[-1,1],bevel=[.16,.00144,.0022];
   const vertex=(s,i)=>points[s.join(',')+'/'+i];
   function polygon(a,b,c,d){
@@ -260,5 +299,12 @@ export function boardGeometry(){
     }
   }
   g.setAttribute('position',new THREE.Float32BufferAttribute(verts,3));
-  g.computeVertexNormals();return g;
+  if(smooth){
+    // At each end of a chamfer the tangent meets a flat panel. Share those
+    // normals across the cut to keep the narrow highlight continuous as the
+    // eye moves, without subdividing the 1,934 boards.
+    const normals=verts.map(v=>Math.abs(v)===.5?Math.sign(v):0);
+    g.setAttribute('normal',new THREE.Float32BufferAttribute(normals,3));
+  }else g.computeVertexNormals();
+  return g;
 }

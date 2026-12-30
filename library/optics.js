@@ -55,7 +55,7 @@ varying vec2 at;
 uniform vec2 px;
 uniform sampler2D lightMap;
 vec3 source(vec2 u){
- vec3 c=max(vec3(0.),texture2D(lightMap,u).rgb);
+ vec3 c=max(vec3(0.),textureLod(lightMap,u,0.).rgb);
  float y=max(c.r,max(c.g,c.b));
  return min(c,vec3(9.))*smoothstep(1.12,3.6,y);
 }
@@ -114,9 +114,9 @@ vec2 polish(vec3 w,float z){
  }
  return vec2(0.);
 }`;
-// Half-resolution, one ray per texel. The four lens samples rotate a
-// stratified roughness cone. Depth and radiance come from this exact
-// jittered scene, before glare, exposure or tone mapping.
+// Each half-resolution sample traces a subcone. The ray handles
+// occlusion. Its footprint on the reflecting object determines the
+// linear radiance filter before glare, exposure and tone mapping.
 const reflection=cameraSpace+surfaces+`
 uniform sampler2D lightMap;
 float sceneZ(vec2 u){
@@ -153,7 +153,7 @@ vec4 traceReflection(){
  float turn=fract(spin+.5*parity.x+.75*parity.y);
  float angle=6.2831853*(turn+.25*quality.x);
  float radius=fract(dot(seed,vec2(.75487767,.56984029))+.375*quality.x);
- ray=normalize(ray+finish.y*sqrt(radius)*(cos(angle)*side+sin(angle)*cross(side,ray)));
+ ray=normalize(ray+.313*finish.y*sqrt(radius)*(cos(angle)*side+sin(angle)*cross(side,ray)));
  vec3 d=axes*ray;
  if(d.y<.039)return vec4(0.);
  // Exact perspective projection as a function of metres along the ray.
@@ -220,7 +220,14 @@ vec4 traceReflection(){
  vec2 hit=uv+slope*hi/(z-ray.z*hi);
  vec2 edge=min(hit,1.-hit);
  float trust=confidence*smoothstep(.005,.077,min(edge.x,edge.y))*(1.-smoothstep(5.,9.6,hi));
- vec3 incoming=max(textureLod(lightMap,hit,0.).rgb,vec3(0.));
+ // Near the contact the receiver sees a sharp edge. Further away
+ // the roughness cone covers a growing area of the source. Integrate
+ // at that footprint instead of flickering between point samples.
+ float hitZ=max(plane.x,z-ray.z*hi);
+ float projected=hi*finish.y/max(.00002,2.*lens.y*px.y*hitZ);
+ float level=clamp(log2(max(1.,projected*.84)),0.,4.35);
+ // Restrict the contribution from the edge of a foreground silhouette.
+ vec3 incoming=max(textureLod(lightMap,hit,level).rgb,vec3(0.));
  // A finite highlight rolloff prevents a single hot spark dominating
  // the surrounding rough surface. Keep the ratios in linear colour.
  incoming/=1.+.173*max(incoming.r,max(incoming.g,incoming.b));
@@ -259,14 +266,19 @@ uniform vec2 small;
   vec2 delta=(at-uv)/px;
   float motion=length(delta);
   float keep=(1.-smoothstep(.16*threshold,threshold,dz))*history.x;
-  // On thin needles a small change in raster coverage can switch
-  // the centre sample between a branch and its own snowy background.
-  // Only relax the depth test for slight motion beyond the room.
+  // A pan across a pine can exchange a branch and the snowy
+  // background in one sample. Only camera translation gives those two
+  // depths different motion. Test the difference in screen pixels.
   if(woodland&&past.a>1.5){
+   vec4 origin=reproject[3];
+   vec2 turn=.5+.5*(prev.xy-origin.xy)/max(.001,prev.w-origin.w);
+   float sweep=length((uv-turn)/px)*abs(1.-prev.w/past.a);
+   float sameRay=1.-smoothstep(.48,2.72,sweep);
    float nearGap=abs(past.a-prev.w)/max(1.,min(past.a,prev.w));
    float farField=smoothstep(2.,8.,min(past.a,prev.w));
-   float coverage=mix(1.-smoothstep(.13,.59,nearGap),1.,farField);
-   keep=max(keep,coverage*.996*history.x*(1.-smoothstep(6.,33.,motion)));
+   float adjacent=1.-smoothstep(.12,.46,nearGap);
+   float coverage=max(adjacent,mix(.33*farField,.91+.09*farField,sameRay));
+   keep=max(keep,coverage*.997*history.x*(1.-smoothstep(12.,42.,motion)));
   }
   // Clip in linear colour against the current footprint, including its
   // occlusion and exposure. The small allowance preserves penumbras.
@@ -282,8 +294,8 @@ uniform vec2 small;
   // flow. A changing highlight has a shorter memory than flat paint.
   vec3 relative=abs(c-past.rgb)/(.029+c+abs(past.rgb));
   float shiftLight=max(relative.r,max(relative.g,relative.b));
-  keep*=1.-(woodland?.146:.72)*smoothstep(.13,.65,shiftLight);
-  keep*=woodland?mix(.853,.48,smoothstep(4.,45.,motion)):mix(.77,.39,smoothstep(1.,54.,motion));
+  keep*=1.-(woodland?.112:.72)*smoothstep(.13,.65,shiftLight);
+  keep*=woodland?mix(.876,.48,smoothstep(8.,48.,motion)):mix(.77,.39,smoothstep(1.,54.,motion));
   keep*=1.-smoothstep(64.,145.,motion);
   return mix(c,old,keep);
  }
@@ -330,7 +342,7 @@ void main(){
    }
   #endif
  }
- vec4 frame=texture2D(lightMap,at);vec3 c=frame.rgb;
+ vec4 frame=textureLod(lightMap,at,0.);vec3 c=frame.rgb;
  #ifdef TRACING
   // The existing bilateral weights reject colour across depth breaks.
   // Hits replace a small amount of the baked response, misses leave it intact.
@@ -352,7 +364,13 @@ void main(){
    float variation=dot(max(max(c0,c1),max(c2,c3))-min(min(c0,c1),min(c2,c3)),tones);
    float detail=max(variation,abs(dot(c-mean,tones)));
    float amount=smoothstep(.022,.239,detail/(.065+dot(c+mean,tones)*.5));
-   c=mix(c,mean*(c+.015)/(frame.rgb+.015),amount*.755);
+   // Merge only the unresolved edge in local exposure space. A thin
+   // opening onto sunlit snow must not light the full width of the branch.
+   vec3 shoulder=mean*(c+.015)/(frame.rgb+.015);
+   float weight=amount*.635;
+   float exposure=.42+dot(c,tones);
+   float backdrop=.42+dot(shoulder,tones);
+   c=mix(c,shoulder,weight*exposure/mix(backdrop,exposure,weight));
   }
  #endif
  float lum=dot(c,vec3(.2126,.7152,.0722));
@@ -383,14 +401,23 @@ varying vec2 at;
 uniform sampler2D a,b,c,d;
 uniform float count;
 uniform sampler2D walking;
-uniform vec2 walkJitter;
+uniform vec2 walkJitter,px,lens,shift;
+uniform vec2 planeOffset[4];
+uniform vec3 worldEye;
+uniform mat3 worldAxes;
 uniform float linger;
 vec3 radiance(vec4 p){
  vec3 q=p.rgb*p.rgb;
  return q/max(vec3(.017),1.-q);
 }
 void main(){
- vec4 u=texture2D(a,at),v=texture2D(b,at),w=texture2D(c,at),x=texture2D(d,at);
+ // Reconstruct the four lens positions with a narrow tent. The first
+ // exposure now has the same optical centre as the final image, including
+ // book edges and branches seen through glass. No depth blur on the reader.
+ vec4 u=texture2D(a,at-planeOffset[0]*px);
+ vec4 v=texture2D(b,at-planeOffset[1]*px);
+ vec4 w=texture2D(c,at-planeOffset[2]*px);
+ vec4 x=texture2D(d,at-planeOffset[3]*px);
  vec3 now=radiance(u);
  vec3 sum=now+radiance(v)*step(2.,count)+radiance(w)*step(3.,count)+radiance(x)*step(4.,count);
  float stable=min(min(u.a,v.a),min(w.a,x.a));
@@ -403,7 +430,14 @@ void main(){
   vec4 prior=texture2D(walking,at-walkJitter);
   vec3 limit=.005+.34*c;
   vec3 entering=clamp(prior.rgb,c-limit,c+limit);
-  if(prior.a>0.)c=mix(c,entering,linger);
+  vec3 point=worldEye+worldAxes*vec3((2.*at-1.+shift)*lens,-1.)*prior.a;
+  if(prior.a>1.5&&(point.z< -8.47||point.z>2.89||point.x>9.08||point.x<-.13)){
+   // Reduce the old contribution as the native-resolution samples
+   // converge. Bound bright glints before blending across dark needles.
+   float hold=linger*(.37+.08*(4.-count));
+   vec3 carried=min(prior.rgb,c*2.5+.12);
+   c=mix(c,carried,hold);
+  }else if(prior.a>0.)c=mix(c,entering,linger);
  }
  gl_FragColor=vec4(c,1.);
  #include <tonemapping_fragment>
@@ -482,7 +516,7 @@ export function createOptics(renderer){
 }
 function pipeline(renderer,scale,refine,traceable,motion,stop){
  const depth=new THREE.DepthTexture(1,1,THREE.UnsignedIntType);
- const color=new THREE.WebGLRenderTarget(1,1,{type:THREE.HalfFloatType,depthTexture:depth,samples:0});
+ const color=new THREE.WebGLRenderTarget(1,1,{type:THREE.HalfFloatType,depthTexture:depth,samples:0,generateMipmaps:traceable,minFilter:traceable?THREE.LinearMipmapLinearFilter:THREE.LinearFilter});
  const buffer=(settings={})=>new THREE.WebGLRenderTarget(1,1,{type:THREE.HalfFloatType,depthBuffer:false,...settings});
  const nearest={minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter};
  const shade=buffer({format:THREE.RGFormat,...nearest});
@@ -514,8 +548,9 @@ function pipeline(renderer,scale,refine,traceable,motion,stop){
  const previousClip=new THREE.Matrix4(),reproject=new THREE.Matrix4(),history=pair();
  const follow=motion&&pass('#define TRACING\n#define MOVING\n'+develop,{...expose,previousMap:null,reproject,history});
  const show=motion&&pass(present,{image:null,px,jitterUV:pair(),crisp:scale<1?.24:0},true);
- const plates=refine?offsets.map(()=>buffer({type:THREE.UnsignedByteType,...nearest})):[];
- const mix=refine&&pass(reconstruct,{a:null,b:null,c:null,d:null,count:4,walking:null,walkJitter:stop.shift,linger:0},true);
+ const plates=refine?offsets.map(()=>buffer({type:THREE.UnsignedByteType,minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter})):[];
+ const mix=refine&&pass(reconstruct,{a:null,b:null,c:null,d:null,count:4,walking:null,walkJitter:stop.shift,linger:0,
+  px,lens,shift,worldEye:surface.eye,worldAxes:surface.axes,planeOffset:offsets.map(()=>pair())},true);
  let n=0,k=0,phase=0,front=0,valid=false;
  function resolve(){
   const u=mix.uniforms;
@@ -525,6 +560,10 @@ function pipeline(renderer,scale,refine,traceable,motion,stop){
   u.d.value=n>3?plates[(k+1)%4].texture:u.a.value;
   u.walking.value=stop.image;
   u.linger.value=stop.image?stop.weight*(4-n)*.241:0;
+  for(let i=0;i<4;i++){
+   const o=offsets[(k-i+4)%4];
+   u.planeOffset.value[i].set(o[0],o[1]).multiplyScalar(n===1?1:.60);
+  }
   u.count.value=n;mix(null);
   k=(k+1)%4;
  }

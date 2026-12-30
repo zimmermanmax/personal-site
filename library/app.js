@@ -1,3 +1,4 @@
+import {PRESS} from './binding-index.js';
 import {readGrade} from './develop.js';
 import * as THREE from 'three';
 import {readInterior,loadInterior} from './interior.js';
@@ -201,11 +202,34 @@ $('seat').onclick=toggleSeat;$('quiet').onclick=quiet;
 function openSearch(){document.querySelector('.room-actions').open=false;releaseMouse();if(!$('search-dialog').open)$('search-dialog').showModal();renderResults();$('query').focus();}
 function filteredBooks(query=$('query').value,shelf=activeShelf){const q=query.trim().toLocaleLowerCase();return catalog.filter(b=>(shelf==='all'||b.shelf===shelf)&&(!q||`${b.title} ${b.author} ${curation.sectionLabels?.[layout.find(s=>s.bookId===b.id)?.section]||''}`.toLocaleLowerCase().includes(q)));}
 function textElement(tag,content,className){const e=document.createElement(tag);e.textContent=content;if(className)e.className=className;return e;}
+// The catalogue keeps its own edition links. These designs exist only for missing jackets.
+function libraryBoard(book,large=false){
+  const n=PRESS[book.id]?.[5];
+  if(!(n>=0))return large?textElement('div','Original cover unavailable.','missing-cover'):textElement('span',book.title.slice(0,1),'mini-cover');
+  const cell=large?n%6:n;
+  const [cols,cw,ch,g,W,H]=large?[3,680,982,4,2040,1964]:[24,80,115,3,1920,2304];
+  const w=cw-2*g,h=ch-2*g,x=cell%cols*cw+g,y=Math.floor(cell/cols)*ch+g;
+  const sheet=large?'f'+Math.floor(n/6):'covers';
+  const tile=textElement('span','','mini-cover');
+  tile.title='Original library illustration for '+book.title+'. Publisher cover unavailable.';
+  tile.setAttribute('aria-hidden','true');
+  Object.assign(tile.style,{border:'none',backgroundRepeat:'no-repeat',
+    backgroundImage:'url("./assets/bindings-v33/'+sheet+'.webp?v=33")',
+    backgroundSize:(100*W/w)+'% '+(100*H/h)+'%',
+    backgroundPosition:(100*x/(W-w))+'% '+(100*y/(H-h))+'%'});
+  if(!large)return tile;
+  Object.assign(tile.style,{width:'85px',height:'123px'});
+  const figure=textElement('div','','library-binding');
+  const caption=textElement('span','Library design','muted');
+  Object.assign(caption.style,{display:'block',fontSize:'.69rem',marginTop:'6px',textAlign:'center'});
+  figure.title=tile.title;figure.append(tile,caption);
+  return figure;
+}
 function renderResults(){
   const result=filteredBooks();$('result-count').textContent=`${result.length.toLocaleString()} ${result.length===1?'book':'books'}`;const fragment=document.createDocumentFragment();
   if(!result.length)fragment.append(textElement('p','No books found. Try another title, author, or shelf.','muted'));
   for(const b of result){const button=document.createElement('button');button.className='result';button.setAttribute('aria-label',`${b.title}, by ${b.author}. ${shelfNames[b.shelf]}. Inspect book.`);
-    if(b.cover){const image=document.createElement('img');image.src=b.cover;image.alt='';image.loading='lazy';image.width=38;image.height=57;image.addEventListener('error',()=>image.replaceWith(textElement('span',b.title.slice(0,1),'mini-cover')),{once:true});button.append(image);}else button.append(textElement('span',b.title.slice(0,1),'mini-cover'));
+    if(b.cover){const image=document.createElement('img');image.src=b.cover;image.alt='';image.loading='lazy';image.width=38;image.height=57;image.addEventListener('error',()=>image.replaceWith(textElement('span',b.title.slice(0,1),'mini-cover')),{once:true});button.append(image);}else button.append(libraryBoard(b));
     const text=document.createElement('span');text.append(textElement('span',b.title,'result-title'),textElement('span',b.author,'result-author'));button.append(text,textElement('span',shelfNames[b.shelf],'result-shelf'));button.addEventListener('click',()=>selectBook(b.id));fragment.append(button);
   }$('results').replaceChildren(fragment);
 }
@@ -215,7 +239,7 @@ function selectBook(id){
   selected=b.id;inspection?.dispose();inspection=null;if(lightingRig)lightingRig.inspection.visible=true;
   $('book-title').textContent=b.title;$('book-author').textContent=`by ${b.author}`;$('book-shelf').textContent=shelfNames[b.shelf]||b.shelf;
   $('book-rating').textContent=b.rating?'★'.repeat(Math.max(0,Math.min(5,Number(b.rating))))+'☆'.repeat(5-Math.max(0,Math.min(5,Number(b.rating)))):'Not yet rated';
-  const cover=$('book-cover');cover.replaceChildren();if(b.cover){const img=document.createElement('img');img.src=b.cover;img.alt=`Cover of ${b.title}`;img.addEventListener('error',()=>img.replaceWith(textElement('span','Cover unavailable','missing-cover')),{once:true});cover.append(img);}else cover.append(textElement('div','Original cover not yet recovered.','missing-cover'));
+  const cover=$('book-cover');cover.replaceChildren();if(b.cover){const img=document.createElement('img');img.src=b.cover;img.alt=`Cover of ${b.title}`;img.addEventListener('error',()=>img.replaceWith(textElement('span','Cover unavailable','missing-cover')),{once:true});cover.append(img);}else cover.append(libraryBoard(b,true));
   const facts=$('book-facts');facts.replaceChildren();for(const [name,value] of [['Published',b.year],['Length',b.pages?`${b.pages} pages`:null],['Read',b.dateRead],['Added',b.dateAdded]]){if(value)facts.append(textElement('dt',name),textElement('dd',String(value)));}
   $('book-tags').textContent=b.tags?.length?b.tags.map(t=>t.replaceAll('_',' ')).join(' · '):'';
   const description=$('book-description');description.replaceChildren();if(b.description?.reviewStatus==='reviewed'){description.append(textElement('h3','About this book'),textElement('p',b.description.text));const sources=document.createElement('details');sources.append(textElement('summary','Description sources'));for(const source of b.description.sources||[]){const a=textElement('a',source.title);a.href=source.url;a.target='_blank';a.rel='noopener noreferrer';sources.append(a);}description.append(sources);}

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 
 // Batches contain the evaluated Blender meshes in metres and independent daylight and lamplight visibility.
+import {indirect,surveyCode} from './indirect.js';
 import {connectBookLight} from './book-light.js';
 import {deskShadow} from './desk-shadow.js';
 import {transmission,lensCode} from './transmission.js';
@@ -232,6 +233,7 @@ void ballFinish(vec3 p,vec2 uv,float footprint,inout vec3 col,inout vec3 N,inout
 }
 
 ${desk.glsl}
+${surveyCode}
 float specular(vec3 N,vec3 V,vec3 L,float rough){
  float p=2./max(.0038,rough*rough)-2.;
  return pow(max(0.,dot(N,normalize(V+normalize(L)))),max(p,1.0))*(p+2.)*.035;
@@ -255,6 +257,7 @@ void main(){
  vec3 p=vP,N=normalize(vN)*(gl_FrontFacing?1.:-1.),V=normalize(cameraPosition-p);
  int k=int(vKind+.5);float r=clamp(vStyle.r,.105,.98),metal=vStyle.g,seed=vStyle.w,axis=vStyle.b*255.;
  vec3 col=vMatter;
+ vec3 receivingNormal=N;
  vec2 xy=mapped(p,N);vec2 dx=dFdx(xy),dy=dFdy(xy);
  float footprint=max(length(dx),length(dy));float nearDetail=1.-smoothstep(.002,.022,footprint);
  float fine=(grain(floor(xy*1140.))-.5)*nearDetail;
@@ -271,10 +274,24 @@ void main(){
     float fresnel=mix(.076,.045,dusk);
     alpha=fresnel+(.70-.12*dusk)*rim;
     float sill=(1.-smoothstep(.65,1.043,p.y))*smoothstep(.31,.707,abs(dot(N,V)));
-    vec3 snowFill=vec3(.177,.206,.228)*sill;
+    // The snowy strip directly outside the sill scatters cold light
+    // into the lower panes of both glazed walls. Taper it by incidence,
+    // and keep it separate from the parallax-correct room reflection.
+    float snowSide=max(smoothstep(8.30,8.4,-p.z),smoothstep(8.90,9.,p.x));
+    float contact=snowSide*(1.-smoothstep(.31,.9,p.y));
+    float incident=abs(dot(V,N));
+    vec3 snowFill=vec3(.135,.164,.19)*sill;
+    vec3 scatter=vec3(.087,.103,.128)*contact*smoothstep(.04,.41,incident);
+    float coating=.172*contact*(1.-.82*dusk);
+    float reflectance=alpha;
+    alpha=mix(alpha,1.,coating);
     float westShade=1.-smoothstep(.32,2.78,p.x);
     float edgeShade=westShade*smoothstep(1.43,2.25,p.y);
-    r0=r0*mix(1.17-.53*edgeShade,1.,dusk)+snowFill*(1.-dusk);
+    float sideLight=1.-smoothstep(.12,.55,incident);
+    float depth=smoothstep(1.1,2.7,p.y)*(1.-smoothstep(3.13,4.6,p.y));
+    float source=1.15-.54*edgeShade+.142*sideLight*depth;
+    r0=r0*mix(source,1.09,dusk)+snowFill*(1.-dusk);
+    r0=(r0*reflectance+scatter*mix(1.,.018,dusk))/max(.01,alpha);
   #endif
   #ifdef CURVED_GLASS
    if(backplateRect.z>0.){
@@ -628,7 +645,7 @@ void main(){
  // Room fill is more neutral than the direct amber sources.
  float grey=dot(col,vec3(.242,.686,.072));
  if(k==1||k==2||k==4||k==11)col=mix(col,vec3(grey),k==11?.17:.085);
- vec3 diffuse=col*light*ao;
+ vec3 diffuse=col*light*ao*bounceGain(p,receivingNormal,k);
  vec3 F=mix(vec3(.037),col,metal);vec3 spec=mix(F,max(F,vec3(1.-.75*r)),edge*.91);
  vec3 reflectLight=reflected(reflect(-V,N),r);
  float windowSpec=(specular(N,V,north,max(.42,r))*vAccess.g+specular(N,V,east,max(.42,r))*vAccess.b);
@@ -686,7 +703,8 @@ void main(){
  }
  if(k==32)rgb*=vec3(.92,1.071,1.31);
  if(k==36)rgb*=.664;
- if(k==34||k==37)rgb*=1.176;
+ if(k==34)rgb*=1.176;
+ if(k==37)rgb*=.836;
  // The luminous part of the flame is an upright patch, so the reflected
  // footprint is a stretched, shifting highlight. Integrate over the patch
  // rather than adding a viewer-facing glow to the whole floor.
@@ -792,13 +810,13 @@ export async function loadInterior(meta,manifest,rig,progress){
  async function probes(){
   all.reflectionMap=await radiance(small);connectBookLight(all.reflectionMap,rig.pulse);progress((++downloaded)*.44/(Object.keys(meta.images).length+3));
  }
- const textures=Promise.all([...Object.entries(meta.images).map(([name,file])=>pic(name,base+file)),pic('kilims','./assets/light30/kilims.png'),pic('penumbra','./assets/light30/contact.png'),probes()]);
+ const textures=Promise.all([indirect().then(r=>all.indirectMap=r),...Object.entries(meta.images).map(([name,file])=>pic(name,base+file)),pic('kilims','./assets/light30/kilims.png'),pic('penumbra','./assets/light30/contact.png'),probes()]);
  const rail=root.userData.railPosition={value:7.60};
  const materialCache={};
  function material(tex){
   if(materialCache[tex])return materialCache[tex];
   const transparent=tex==='glass'||tex==='bottle';
-  const params={penumbra:all.penumbra,oak:all.oak,oakNormal:all.oakNormal,hideMap:all.hide,hideNormal:all.hideNormal,cloth:all.rug,kilims:all.kilims,original:all[tex]||all.desk,reflectionMap:all.reflectionMap};
+  const params={indirectMap:all.indirectMap,penumbra:all.penumbra,oak:all.oak,oakNormal:all.oakNormal,hideMap:all.hide,hideNormal:all.hideNormal,cloth:all.rug,kilims:all.kilims,original:all[tex]||all.desk,reflectionMap:all.reflectionMap};
   const uniforms=Object.fromEntries(Object.entries(params).map(([k,value])=>[k,{value}]));
   Object.assign(uniforms,{dusk:rig.dusk,pulse:rig.pulse,railPosition:rail,...desk.uniforms});
   Object.assign(uniforms,reachUniforms);

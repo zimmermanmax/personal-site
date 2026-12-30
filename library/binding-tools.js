@@ -14,6 +14,7 @@ export function setDusk(t){hour.value=THREE.MathUtils.clamp(t,0,1);}
 // Each contact ends at the actual height and penetration of the adjoining book.
 // Removing one copy uncovers the neighbouring boards without moving their owners.
 export function orderShelves(items){
+  warmGrain();
   const shelves=new Map();
   items.forEach((s,i)=>{
     s.index=i;s.blocks=[...openSide,...openSide];s.neighbours=[null,null];s.shadeRefs=[];
@@ -59,7 +60,7 @@ export function caseAttributes(g,records){
   const dims=new Float32Array(4*records.length),dye=new Float32Array(3*records.length);
   const contacts=new THREE.InstancedBufferAttribute(new Float32Array(records.length*4),4);
   records.forEach(({s,front,stamp},j)=>{
-    const side=front==null?0:front?1:stamp?-2:-1;
+    const side=front==null?0:(front?1:-1)*(stamp?2:1);
     dims.set([s.print.finish,side,front==null?s.width:s.depth,s.access==='desk'?-s.height:s.height],4*j);
     new THREE.Color(s.print.color).toArray(dye,j*3);
     contacts.setXYZW(j,...s.blocks);s.shadeRefs.push([contacts,j]);
@@ -69,28 +70,96 @@ export function caseAttributes(g,records){
   g.setAttribute('bindingContact',contacts);
 }
 
-// A small seamless fibre map. Thread ridges run across the short grain, with
-// broad undulations underneath. No external texture or per-copy allocation.
-const cloth=new Map();
+// A 28.8 mm repeat at 150 microns per texel. The red channel is height,
+// green controls local polish. All four stocks share a physical scale on the
+// shelf and in the reader. Generate each tile once and mipmap before use.
+const cloth=new Map(),tile=192;
+function stockTexture(data){
+  const texture=new THREE.DataTexture(data,tile,tile);
+  texture.wrapS=texture.wrapT=THREE.RepeatWrapping;
+  texture.generateMipmaps=true;
+  texture.minFilter=THREE.LinearMipmapLinearFilter;texture.magFilter=THREE.LinearFilter;
+  texture.needsUpdate=true;return texture;
+}
 export function grain(type){
   if(cloth.has(type))return cloth.get(type);
-  const n=128,data=new Uint8Array(n*n*4);
   let seed=1457+type;
   const rand=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296-.5;};
-  const standard=type===2;
-  for(let y=0;y<n;y++)for(let x=0;x<n;x++){
-    const i=(y*n+x)*4,u=x*Math.PI/64,v=y*Math.PI/64;
-    const weave=Math.sin(u*32+.45*Math.sin(v*2))*Math.cos(v*32+.3*Math.sin(u*3));
-    const hide=Math.sin(u*9+Math.sin(v*3))*Math.sin(v*15+Math.sin(u*8));
-    const mottling=Math.sin(u*4+2*Math.cos(v*5))*Math.cos(v*7);
-    const fibre=(standard?.42:.11)*weave+(type===3?.21:.08)*hide+.13*mottling+.58*rand();
-    data[i]=128+111*fibre;data[i+1]=224-24*fibre;data[i+2]=0;data[i+3]=255;
+  const n=tile,data=new Uint8ClampedArray(n*n*4),tau=2*Math.PI;
+  function noise(w,h){
+    const a=Float32Array.from({length:w*h},rand);
+    return (u,v)=>{
+      const x=u*w,y=v*h,i=Math.floor(x),j=Math.floor(y);
+      const p=j*w,q=((j+1)%h)*w,k=(i+1)%w;
+      return (a[p+i]*(1-x+i)+a[p+k]*(x-i))*(1-y+j)+(a[q+i]*(1-x+i)+a[q+k]*(x-i))*(y-j);
+    };
   }
-  const texture=new THREE.DataTexture(data,n,n);
-  texture.wrapS=texture.wrapT=THREE.RepeatWrapping;
-  texture.repeat.set(3,5);texture.generateMipmaps=true;
-  texture.minFilter=THREE.LinearMipmapLinearFilter;texture.magFilter=THREE.LinearFilter;
-  texture.needsUpdate=true;cloth.set(type,texture);return texture;
+  const broad=noise(7,8),nap=noise(27,80),thread=noise(99,19);
+  const nodes=18,dx=Float32Array.from({length:nodes*nodes},rand),dy=Float32Array.from({length:nodes*nodes},rand);
+  for(let y=0;y<n;y++)for(let x=0;x<n;x++){
+    const i=(y*n+x)*4,u=x/n,v=y/n;
+    const wash=broad(u,v),grainX=nap(u,v),grainY=thread(u,v);
+    let relief;
+    if(type===2){
+      // Over-under linen weave. Thread spacing drifts with the yarn tension.
+      const a=tau*22*u+.31*wash+.08*grainX,b=tau*24*v-.26*wash+.09*grainY;
+      const cross=.5+.5*Math.cos(a)*Math.cos(b);
+      relief=.68*(cross*Math.cos(2*a)+(1-cross)*Math.cos(2*b))+.23*wash+.16*grainY;
+    }else if(type===3){
+      // The hide has soft grain around irregular cells. Recesses keep a
+      // little more tooth than the hand-burnished tops.
+      const a=u*nodes+.34*wash,b=v*nodes+.16*grainX;
+      let first=9,second=9;
+      for(let k=Math.floor(b)-1;k<=Math.floor(b)+1;k++)for(let j=Math.floor(a)-1;j<=Math.floor(a)+1;j++){
+        const at=((k+nodes)%nodes)*nodes+(j+nodes)%nodes;
+        const x0=j+.5+.91*dx[at]-a,y0=k+.5+.91*dy[at]-b;
+        const d=x0*x0+y0*y0;
+        if(d<first){second=first;first=d;}else if(d<second)second=d;
+      }
+      const crease=Math.max(0,1-(Math.sqrt(second)-Math.sqrt(first))/.23);
+      relief=.24-.66*crease+.32*wash+.19*grainY+.15*grainX;
+    }else if(type===1){
+      relief=.48*grainX+.25*grainY+.38*wash+.25*rand();
+    }else{
+      relief=.16*grainY+.42*wash+.22*rand();
+    }
+    data[i]=128+112*relief;
+    data[i+1]=226-23*relief+9*wash;
+    data[i+3]=255;
+  }
+  const texture=stockTexture(new Uint8Array(data.buffer));
+  cloth.set(type,texture);return texture;
+}
+// A row mixes finishes in one draw. Pack their four heights into one texture
+// so changing stock costs neither another sampler nor another texture lookup.
+function rowGrain(){
+  if(!cloth.has('row')){
+    const data=new Uint8Array(tile*tile*4);
+    for(let t=0;t<4;t++){
+      const source=grain(t).image.data;
+      for(let i=0;i<data.length;i+=4)data[i+t]=source[i];
+    }
+    cloth.set('row',stockTexture(data));
+  }
+  return cloth.get('row');
+}
+
+// Prepare one stock per idle period while the room is loading. The same
+// lazy path remains available on a quick pickup or without idle callbacks.
+let warming=false;
+function warmGrain(){
+  if(warming||typeof requestIdleCallback!=='function')return;
+  warming=true;
+  let stock=0;
+  const next=deadline=>{
+    if(cloth.has('row'))return;
+    if(deadline.timeRemaining()>=7){
+      if(stock===4){rowGrain();return;}
+      grain(stock++);
+    }
+    requestIdleCallback(next);
+  };
+  requestIdleCallback(next);
 }
 
 // Lighting at the hinge and inside the joint depends on physical overhang.
@@ -99,7 +168,7 @@ export function grain(type){
 export function enrich(mat,{spine=false,near=false,held=null,side=0}={}){
   const parent=mat.onBeforeCompile,baseKey=mat.customProgramCacheKey();
   const kind=held?'hand':near?'near':'room';
-  if(near){mat.bumpMap=grain(2);mat.bumpScale=.00023;}
+  if(near){mat.bumpMap=rowGrain();mat.bumpScale=.00032;}
   const close=!!(near||held);
   const tooled=spine||!!(held&&(side>0?held.print.fore:held.print.rear)>=0);
   // Only close surfaces use the anisotropic branch of Three's GGX model.
@@ -130,16 +199,32 @@ export function enrich(mat,{spine=false,near=false,held=null,side=0}={}){
         vUv=vCaseUV;
       #endif
       #ifdef USE_BUMPMAP
-        vBumpMapUv=vCaseUV*vec2(${spine?'1.16':'3.28'},5.32);
+        // Centre the grain on the trim, at its physical size. Vary the
+        // start of the repeat with each copy, independently of atlas UVs.
+        vec2 offsetStock=fract(bindingDye.rg*vec2(9.4,17.8)+abs(bindingSize.zw)*vec2(281.,183.));
+        vBumpMapUv=(vCaseUV-.5)*abs(bindingSize.zw)/.0288+offsetStock;
+        #ifdef USE_ROUGHNESSMAP
+          vRoughnessMapUv=vBumpMapUv;
+        #endif
       #endif
     `);
     shader.fragmentShader=vary+'uniform float pressDusk;\n'+shader.fragmentShader;
+    if(near){
+      const packed=THREE.ShaderChunk.bumpmap_pars_fragment.replace(
+        /(texture2D\(\s*bumpMap[^)]*\))\.x/g,'$1[int(floor(vBindingSize.x+.5))]');
+      shader.fragmentShader=shader.fragmentShader.replace('#include <bumpmap_pars_fragment>',packed);
+    }
     shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`#include <map_fragment>
       float coverKind=vBindingSize.x;
       float bindingSide=vBindingSize.y;
       vec2 unrolled=vCaseUV;
       float nearHinge=bindingSide<0.?1.-unrolled.x:unrolled.x;
       vec2 caseEdges=min(unrolled,1.-unrolled);
+      ${held&&!spine?`
+        vec2 printEdge=(.5-abs(vMapUv-.5))*vBindingSize.zw;
+        float plateCut=min(printEdge.x,printEdge.y);
+        float feather=clamp(.52*fwidth(plateCut),.000024,.00048);
+        diffuseColor.rgb=mix(vBindingDye,diffuseColor.rgb,smoothstep(-feather,feather,plateCut));`:''}
       ${!held&&!spine?`
         if(bindingSide< -1.5){
           vec2 at=abs(unrolled-vec2(.5,.205))*abs(vBindingSize.zw);
@@ -173,7 +258,14 @@ export function enrich(mat,{spine=false,near=false,held=null,side=0}={}){
         joint=.19*(1.-smoothstep(.001,.012,abs(nearHinge-.043)));
         float turn=min(caseEdges.x*vBindingSize.z,caseEdges.y*abs(vBindingSize.w));
         joint+=.15*(1.-smoothstep(.0002,.0016,turn));
-        ${tooled?'':'foil=0.;'}`}
+        ${held?`
+          // A faint diagonal crease where the folded flaps meet. Suppress
+          // subpixel joins as soon as the book turns away from the viewer.
+          vec2 rim=caseEdges*vBindingSize.zw;
+          float diagonal=abs(rim.x-rim.y);
+          float tip=(1.-smoothstep(-.00032,.00032,turn))*(1.-smoothstep(.00009,.00039,diagonal));
+          joint+=.14*tip*(1.-smoothstep(.00031,.0011,fwidth(diagonal)));`:''}
+        ${tooled?'':held?'foil=0.;':'foil*=step(1.5,abs(bindingSide));'}`}
       ${held?'occlusion=0.;':`
         float shelfSeat=1.-smoothstep(.0,.037,unrolled.y);
         if(vBindingSize.w>0.)occlusion+=.22*shelfSeat+.07*smoothstep(.87,1.,unrolled.y);
@@ -188,7 +280,8 @@ export function enrich(mat,{spine=false,near=false,held=null,side=0}={}){
         // smaller than a pixel. All dimensions below are in metres.
         vec2 pressMetres=vCaseUV*vec2(vBindingSize.z,abs(vBindingSize.w));
         vec2 pressStep=vec2(length(dFdx(pressMetres)),length(dFdy(pressMetres)));
-        float pressDetail=1.-smoothstep(.00055,.00195,max(pressStep.x,pressStep.y));
+        float pixelSpan=max(pressStep.x,pressStep.y);
+        float pressDetail=1.-smoothstep(.00043,.00182,pixelSpan);
         float jacket=1.-step(.5,coverKind);
         float linen=1.-step(.5,abs(coverKind-2.));
         float printed=${tooled?'ink':'0.'};
@@ -196,7 +289,7 @@ export function enrich(mat,{spine=false,near=false,held=null,side=0}={}){
         // Match the pale lettering of the distant strip at the instant
         // the resolved jacket replaces it, before applying fine relief.
         ${near?'roughnessFactor-=.12*smoothstep(.40,.82,dot(diffuseColor.rgb,vec3(.213,.715,.072)));':''}
-        float polish=.069*sealed+.026*printed+.093*foil;
+        float polish=.077*sealed+.026*printed+.093*foil;
         roughnessFactor=clamp(roughnessFactor-.062*ink-.21*foil+.085*joint-polish*pressDetail,
           mix(.36,.315,foil),.96);
       `:'roughnessFactor=clamp(roughnessFactor-.062*ink-.21*foil+.085*joint,.305,.96);'}
@@ -209,10 +302,11 @@ export function enrich(mat,{spine=false,near=false,held=null,side=0}={}){
           // Reuse the existing three bump samples. Fold the shallow impression
           // into the surface gradient so it turns with the book, with a bound
           // on the slope at grazing angles and at the edges of fine letters.
-          vec2 raised=dHdxy_fwd()*(.16+.21*linen-.077*sealed);
-          vec2 impression=vec2(dFdx(printed),dFdy(printed))*(.000012+.000012*foil);
-          vec2 slope=(raised-impression)*pressDetail/max(pressStep,vec2(.00028));
-          slope*=inversesqrt(1.+170.*dot(slope,slope));
+          float clothDetail=1.-smoothstep(.00019,.00065,pixelSpan);
+          vec2 raised=dHdxy_fwd()*(.144+.113*linen-.052*sealed)*clothDetail;
+          vec2 impression=vec2(dFdx(printed),dFdy(printed))*(.000013+.000016*foil);
+          vec2 slope=(raised-impression)*pressDetail/max(pressStep,vec2(.00019));
+          slope*=inversesqrt(1.+138.*dot(slope,slope));
           normal=perturbNormalArb(-vViewPosition,normal,slope,faceDirection);
         #else
           #include <normal_fragment_maps>
@@ -232,27 +326,57 @@ export function enrich(mat,{spine=false,near=false,held=null,side=0}={}){
         #endif`);
     }
   };
-  mat.customProgramCacheKey=()=>baseKey+'-bindery30-'+kind+(spine?'-spine':tooled?'-stamp':'-wrap');
-  return held?handLight(mat,true):shelfLight(mat,true);
+  mat.customProgramCacheKey=()=>baseKey+'-bindery33-'+kind+(spine?'-spine':tooled?'-stamp':'-wrap');
+  return held?handLight(mat,true,held.frame):shelfLight(mat,true);
 }
 
-// A turned jacket with a recessed joint. Its artwork is printed on the shaped
-// surface all the way around the shoulder, including the return at each edge.
-export function jacketGeometry(fine=false){
-  const xs=fine?[0,.00075,.0018,.0031,.005,.016,.026,.032,.036,.039,.043,.047,.05,.055,.061,.075,.11,.86,.994,.997,.999,1]:
+// Turn the sheet around the board and just under the pastedown. UVs keep
+// increasing along the bent sheet to retain a tangent frame at the edges.
+// The ink stops at the trim. The adjoining millimetres carry the case dye.
+function turnIn(pos,uv,faces,cols,rows,width,height,board){
+  const rim=[];
+  for(let x=0;x<cols;x++)rim.push(x);
+  for(let y=1;y<rows;y++)rim.push(y*cols+cols-1);
+  for(let x=cols-2;x>=0;x--)rim.push((rows-1)*cols+x);
+  for(let y=rows-2;y>0;y--)rim.push(y*cols);
+  let previous=rim;
+  for(const [lip,drop,path] of [
+    [.000046,.000369,.000101],[.000068,.000505,.000239],
+    [.000068,board-.00018,board-.00045],[.000046,board-.000053,board-.00032],
+    [0,board+.000023,board-.00023],[-.000139,board+.000052,board-.000088],
+    [-.00167,board+.000026,board+.00144]
+  ]){
+    const next=rim.map(k=>{
+      const x=uv[2*k]-.5,y=uv[2*k+1]-.5;
+      const i=pos.length/3;
+      pos.push(x*(1+2*lip/width),y*(1+2*lip/height),-drop);
+      uv.push(.5+x*(1+2*path/width),.5+y*(1+2*path/height));
+      return i;
+    });
+    for(let i=0;i<rim.length;i++){
+      const j=(i+1)%rim.length;
+      faces.push(previous[i],next[i],next[j],previous[i],next[j],previous[j]);
+    }
+    previous=next;
+  }
+}
+export function jacketGeometry(fine=false,width=.175,height=.27,board=.0025){
+  const xs=fine?[0,.00075,.0018,.0031,.005,.016,.026,.032,.036,.039,.043,.047,.05,.055,.061,.075,.11,.27,.48,.72,.86,.994,.997,.999,1]:
     [0,.004,.028,.043,.06,.995,1];
-  const ys=fine?[0,.00052,.0014,.0022,.004,.996,.9978,.9986,.99948,1]:[0,.003,.997,1];
+  const ys=fine?[0,.00052,.0014,.0022,.004,.043,.19,.38,.62,.81,.957,.996,.9978,.9986,.99948,1]:[0,.003,.997,1];
   const pos=[],uv=[],faces=[];
   for(const v of ys)for(const u of xs){
-    const edge=Math.min(u*175,(1-u)*175,v*270,(1-v)*270);
-    const roll=Math.sqrt(Math.max(0,1-Math.pow(Math.max(0,1-edge/.59),2)));
-    const joint=(.000256*gauss((u-.043)/.0088)-.000027*gauss((u-.055)/.0058));
+    const edge=Math.min(u*width,(1-u)*width,v*height,(1-v)*height);
+    const roll=Math.sqrt(Math.max(0,1-Math.pow(Math.max(0,1-edge/.00059),2)));
+    const joint=.000256*gauss((u-.043)/.0088)-.000027*gauss((u-.055)/.0058);
+    const swell=fine?.000072*Math.sin(u*3.14)*Math.sin(v*3.14):0;
     const k=pos.length/3;
-    pos.push(u-.5,v-.5,-(1-roll)*(wrap+.000075)-roll*joint);
+    pos.push(u-.5,v-.5,-(1-roll)*(fine?.00028:wrap+.000075)+roll*(swell-joint));
     uv.push(u,v);
     const c=xs.length;
     if(u&&v)faces.push(k-c-1,k-c,k,k-c-1,k,k-1);
   }
+  if(fine)turnIn(pos,uv,faces,xs.length,ys.length,width,height,board);
   const g=new THREE.BufferGeometry();
   g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
   g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
@@ -299,37 +423,50 @@ export function nativeFold(s){
   g.setIndex(faces);g.computeVertexNormals();return g;
 }
 
-// A continuous paper block across the spine, head, fore-edge and tail. The
-// reader also resolves the individual gatherings and their folded centres.
+// A continuous paper block across the tail, fore-edge and head. The two
+// coordinates of the shared mesh count the height traversed and the length
+// traversed on the two ends. This avoids a jump in grain at each curved cut.
 export function cutLeaves(s=null){
-  const fine=!!s,w=fine?s.width-.005:.05,h=fine?s.height-.01:.25,d=fine?s.depth-.012:.16;
-  const seed=fine?(Number(s.bookId)%997)/997:.5;
-  const sections=Math.round(w/(.00213+seed*.00132));
+  const fine=!!s,w=fine?s.width-2*Math.min(.0025,s.width*.08):.05;
+  const h=fine?s.height-.01:.25,d=fine?s.depth-.012:.16;
+  // Same phase as the shelf paper in book-finish. The gathering count also
+  // feeds the crease shader, so a shadow lands in its own physical valley.
+  let key=0;
+  if(fine)for(const c of String(s.bookId))key=(Math.imul(key,31)+c.charCodeAt(0))>>>0;
+  const phase=(key&1023)/1024+(d*5.178)%1,seed=((key>>>10)&2047)/2048;
+  const sections=Math.max(1,Math.round(w/(.00213+seed*.00132)));
   const xSteps=fine?sections*6:4;
-  const rim=fine?[[0,0],[0,.994],[.00047,.997],[.0016,.9992],[.0033,1],[.9967,1],[.9984,.9992],[.99953,.997],[1,.994],[1,0]]:
+  const rim=fine?[[0,0],[0,.994],[.00047,.997],[.0016,.9992],[.0033,1],
+    [.28,1],[.54,1],[.78,1],[.9967,1],[.9984,.9992],[.99953,.997],[1,.994],[1,0]]:
     [[0,0],[0,.995],[.0034,1],[.9966,1],[1,.995],[1,0]];
-  const positions=[],faces=[],coord=[];
+  const positions=[],faces=[],coord=[],details=[];
+  const hollow=fine?.00061+.00044*seed+.00032*(s.print?.finish>=2):.00109;
   for(let j=0;j<=xSteps;j++){
     const u=j/xSteps,x=u-.5;
     const fold=fine?Math.sin(j*Math.PI/6)**2:0;
-    const wander=fine?.00015*Math.sin(.173*j+seed*5)+.000068*Math.sin(.57*j+seed*9):0;
-    const edge=fine?.00026*Math.exp(-Math.min(j,xSteps-j)/1.4):0;
-    const head=(fold*.000115+wander*.58-edge)/h;
-    const fore=(-.00109*(1-4*x*x)+fold*.00017+wander-edge)/d;
+    const wander=fine?.000134*Math.sin(.173*j+phase*5)+.000056*Math.sin(.57*j+seed*9):0;
+    const edge=fine?.00024*Math.exp(-Math.min(j,xSteps-j)/1.4):0;
+    const end=(fold*.000106-edge)/h;
+    const fore=(-hollow*(1-4*x*x)+fold*.000152+wander-edge)/d;
     for(const [i,[v,z]]of rim.entries()){
       const k=positions.length/3,l=rim.length;
-      // Continue a little under the spine lining, so the gap between
-      // the old five-millimetre core and the six-millimetre inset is closed.
-      const recess=z>.5?fore:-.0108;
-      positions.push(x,v-.5+(v<.5?-head:head),z-.5+recess);
-      coord.push(z,u);
+      const drift=fine?.000084*Math.sin(6.28*v+phase*7+j*.047)/d:0;
+      // Slip under the spine lining and leave a slight asymmetric swell on
+      // the exposed ends. The shared shelf geometry keeps its original cost.
+      const recess=z>.5?fore+drift:-.0108;
+      positions.push(x,v-.5+(v<.5?-end:end)+.56*wander/h,z-.5+recess);
+      const around=v<.5?z:2-z;
+      if(fine){
+        coord.push((v*h+around*d)/.12+phase,x*w/.064+seed);
+        details.push(seed,x,sections,v);
+      }else coord.push(v,around);
       if(i&&j)faces.push(k-l-1,k-1,k,k-l-1,k,k-l);
     }
   }
-  // Both short ends finish against the inside faces of the boards.
   const g=new THREE.BufferGeometry();
   g.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
   g.setAttribute('uv',new THREE.Float32BufferAttribute(coord,2));
+  if(fine)g.setAttribute('paperDetail',new THREE.Float32BufferAttribute(details,4));
   g.setIndex(faces);g.computeVertexNormals();
   if(fine){g.scale(w,h,d);g.rotateY(Math.PI/2);}
   return g;
@@ -466,15 +603,15 @@ export function shelfDetails(scene,items){
 // behind the gallery and the lowest shelves see less sky. Evaluate before
 // tone mapping on every room surface, preserving the independent reader lights.
 const shaded=new WeakSet();
-export function handLight(m,pressed=false){
+export function handLight(m,pressed=false,frame=null){
   if(shaded.has(m))return m;
   shaded.add(m);
   const previous=m.onBeforeCompile,key=m.customProgramCacheKey();
   m.onBeforeCompile=(shader,renderer)=>{
     previous.call(m,shader,renderer);
-    finishLighting(shader,hour,true,pressed);
+    finishLighting(shader,hour,true,pressed,frame);
   };
-  m.customProgramCacheKey=()=>key+'-hand-30-'+pressed;return m;
+  m.customProgramCacheKey=()=>key+'-hand-33-'+pressed;return m;
 }
 export function shelfLight(m,pressed=false){
   if(shaded.has(m))return m;

@@ -9,11 +9,6 @@ import { stock, finishRoughness, signatures, boardGeometry, detailTile } from '.
 
 const loader=new THREE.TextureLoader();
 let leafTemplate;
-function hash(id){
-  let n=0;
-  for(const c of id)n=(Math.imul(n,31)+c.charCodeAt(0))>>>0;
-  return n;
-}
 function stockMaterial(){
   if(!leafTemplate)leafTemplate=createShelfPaperMaterial(new THREE.BufferGeometry(),[]);
   // Reuse the shelf paper maps, including their GPU allocations.
@@ -21,20 +16,15 @@ function stockMaterial(){
   return signatures(new THREE.MeshStandardMaterial({map,roughnessMap,normalMap,roughness:.96,
     normalScale:new THREE.Vector2(.62,.62)}),true);
 }
-function leafUV(g,id,w){
-  const {position:p,normal:n}=g.attributes,k=hash(id),a=(k&1023)/1024,b=((k>>>10)&2047)/2048;
-  const uv=[],detail=[];
-  for(let i=0;i<p.count;i++){
-    const across=Math.abs(n.getY(i))>.5?p.getX(i):p.getY(i);
-    uv.push(across/.12+a,-p.getZ(i)/.064+b);detail.push(b,p.getZ(i)/w);
-  }
-  g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
-  g.setAttribute('paperDetail',new THREE.Float32BufferAttribute(detail,2));
-  return g;
-}
 function boardUV(g){
-  const p=g.attributes.position,uv=[];
-  for(let i=0;i<p.count;i++)uv.push(p.getX(i)*6,p.getY(i)*3.6);
+  const {position:p,normal:n}=g.attributes,uv=[];
+  for(let i=0;i<p.count;i++){
+    const x=p.getX(i),y=p.getY(i),z=p.getZ(i);
+    const nx=Math.abs(n.getX(i)),ny=Math.abs(n.getY(i)),nz=Math.abs(n.getZ(i));
+    if(nx>ny&&nx>nz)uv.push(z/.0288,y/.0288);
+    else if(ny>nz)uv.push(x/.0288,z/.0288);
+    else uv.push(x/.0288,y/.0288);
+  }
   g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));return g;
 }
 function cordUV(g){
@@ -118,6 +108,7 @@ export function heldBook(book,slot){
   const scale=.76/h,board=Math.min(.0025,w*.08);
   const group=new THREE.Group(),binding=new THREE.Group(),body=new THREE.Group();
   group.rotation.set(-.055,.48,0);group.add(binding);binding.scale.setScalar(scale);binding.add(body);
+  copy.frame=binding.matrixWorld;
   binding.name='Held binding | '+id;
   const materials=new Set(),textures=new Set(),jobs=[];
   let disposed=false;
@@ -137,8 +128,8 @@ export function heldBook(book,slot){
   materials.add(paper);
   const cords=nativeCordMaterial();materials.add(cords);
   const fittings=handDetails(binding,copy);
-  handLight(leather);handLight(paper);handLight(cords);
-  binding.traverse(obj=>{if(obj.isMesh)handLight(obj.material);});
+  for(const mat of [leather,paper,cords])handLight(mat,false,copy.frame);
+  binding.traverse(obj=>{if(obj.isMesh)handLight(obj.material,false,copy.frame);});
   const spineTexture=canvasTexture(swatch(color));textures.add(spineTexture);
   const spine=enrich(material({...surface,vertexColors:true,map:spineTexture}),{spine:true,held:copy});
   const names=['Held boards','Held paper','Held spine','Held endbands'],mats=[leather,paper,spine,cords];
@@ -151,13 +142,12 @@ export function heldBook(book,slot){
       }
       boardUV(g);
     }
-    if(part===1)leafUV(g,id,w-2*board);
     if(part===3)cordUV(g);
     return attach(body,g,mats[part],names[part]);
   };
   // Immediate physical model also serves the two cases outside the v27 pass.
   for(const sign of [-1,1]){
-    const g=boardGeometry();
+    const g=boardGeometry(false);
     g.scale(board,h,d);g.rotateY(-Math.PI/2);g.translate(0,0,sign*(w-board)/2);
     piece(g,0);
   }
@@ -182,15 +172,20 @@ export function heldBook(book,slot){
   else titlePlate('spines',print.spine,spineTexture);
   function plate(front,map,width,height,mark=false){
     textures.add(map);
-    const mat=enrich(material({...surface,roughness:mark?roughness:.80,map,
+    // Centre an unusual print within the actual trim. A square source or a
+    // narrow jacket does not move the physical joint in toward the title.
+    map.repeat.set(d/width,h/height);
+    map.offset.set(.5-.5*d/width,.5-.5*h/height);
+    const coat=mark?roughness:front?Math.min(.723,roughness+.047):.8;
+    const mat=enrich(material({...surface,roughness:coat,map,
       polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1}),{held:copy,side:front?1:-1});
-    const face=jacketGeometry(true);
+    const face=jacketGeometry(true,d,h,board);
     if(!front){
       face.rotateZ(Math.PI);
       const uv=face.attributes.uv;
       for(let j=0;j<uv.count;j++)uv.setXY(j,1-uv.getX(j),1-uv.getY(j));
     }
-    face.scale(width,height,1);
+    face.scale(d,h,1);
     const o=attach(binding,face,mat,front?'Held front artwork':'Held back artwork');
     o.position.z=(front?1:-1)*(w/2-.000014);
     if(!front)o.rotation.y=Math.PI;
@@ -215,12 +210,26 @@ export function heldBook(book,slot){
   const backTexture=canvasTexture(backCanvas);
   plate(false,backTexture,d,h,print.rear>=0);
   if(print.rear>=0){
-    jobs.push(detailTile('stamps',print.rear,false).then(c=>{
+    const originalMark=async()=>{
+      const c=await detailTile('stamps',print.rear,false);
       if(disposed)return;
       const side=.026/d*backCanvas.width;
       backCanvas.getContext('2d').drawImage(c,(backCanvas.width-side)/2,.795*backCanvas.height-side/2,side,side);
       backTexture.needsUpdate=true;
-    }));
+    };
+    if(print.fore>=0&&!book.description?.text){
+      let refined=false;
+      const printReverse=async high=>{
+        const c=await detailTile('reverse',print.rear,high);
+        if(disposed||(refined&&!high))return;
+        refined=high;
+        backCanvas.getContext('2d').drawImage(c,0,0,backCanvas.width,backCanvas.height);
+        backTexture.needsUpdate=true;
+      };
+      jobs.push(Promise.allSettled([printReverse(false),printReverse(true)]).then(results=>{
+        if(!disposed&&results.every(r=>r.status==='rejected'))return originalMark();
+      }));
+    }else jobs.push(originalMark());
   }
   if(slot&&(slot.wall==='West'||slot.wall==='Desk'||(slot.wall==='South'&&slot.case===0))){
     jobs.push(fetch('./fireside/files/volumes/'+encodeURIComponent(id)+'.json').then(r=>{

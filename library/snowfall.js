@@ -34,61 +34,99 @@ export function createSnowfall(scene, roofTriangles, terrainTriangles) {
     positions[k+1]=blocked?16.6:h;
   }
   for(let i=0;i<count;i++){seeds[i]=random();reset(i);}
-  const geometry=new THREE.BufferGeometry();
-  const attribute=new THREE.BufferAttribute(positions,3).setUsage(THREE.DynamicDrawUsage);
-  geometry.setAttribute('position',attribute);
-  geometry.setAttribute('flake',new THREE.BufferAttribute(seeds,1));
-  const dusk={value:0};
+  // Camera-facing quads keep subpixel centres across browsers. World-space
+  // positions and velocities are shared by all four corners of each flake.
+  const geometry=new THREE.InstancedBufferGeometry();
+  geometry.instanceCount=count;
+  geometry.setAttribute('position',new THREE.Float32BufferAttribute([
+    -1,-1,0, 1,-1,0, -1,1,0, 1,1,0
+  ],3));
+  geometry.setIndex([0,1,2,2,1,3]);
+  const centres=new THREE.InstancedBufferAttribute(positions,3).setUsage(THREE.DynamicDrawUsage);
+  const flow=new THREE.InstancedBufferAttribute(new Float32Array(count*4),4).setUsage(THREE.DynamicDrawUsage);
+  geometry.setAttribute('centre',centres);
+  geometry.setAttribute('flow',flow);
+  geometry.setAttribute('flake',new THREE.InstancedBufferAttribute(seeds,1));
+  const dusk={value:0},viewport={value:new THREE.Vector4()};
   const material=new THREE.ShaderMaterial({
     name:'Snowfall · drifting crystals',transparent:true,depthWrite:false,
     // Keep the same colour blend while recording flake coverage in alpha.
     blending:THREE.CustomBlending,blendSrc:THREE.SrcAlphaFactor,blendDst:THREE.OneMinusSrcAlphaFactor,
     blendSrcAlpha:THREE.ZeroFactor,blendDstAlpha:THREE.OneMinusSrcAlphaFactor,
-    uniforms:{ dusk },
+    uniforms:{dusk,viewport},
     vertexShader: /* glsl */`
+      uniform vec4 viewport;
       attribute float flake;
+      attribute vec3 centre;
+      attribute vec4 flow;
       varying float opacity;
+      varying vec2 xy;
       void main(){
-        vec4 eye=modelViewMatrix*vec4(position,1.);
-        float d=length(eye.xyz);
-        // A distant flake contributes its projected area to a
-        // smoothly filtered footprint instead of blinking between pixels.
-        float diameter=(7.3+8.3*flake)/max(.32,d);
-        float extent=clamp(sqrt(5.76+diameter*diameter),2.4,14.);
-        float energy=min(1.,diameter*diameter/(extent*extent));
-        opacity=(.48+.23*flake)*energy*(1.-smoothstep(11.,23.,d))*smoothstep(.29,1.14,d);
-        gl_PointSize=extent;
+        vec4 eye=modelViewMatrix*vec4(centre,1.);
+        float d=length(eye.xyz),depth=max(.38,-eye.z);
+        if(eye.z>=-.25||d>=23.||flow.w<=0.){
+          xy=vec2(0.);opacity=0.;gl_Position=vec4(2.,2.,2.,1.);return;
+        }
+        float pixels=.5*viewport.w*projectionMatrix[1][1]/depth;
+        vec3 v=mat3(modelViewMatrix)*flow.xyz;
+        vec2 motion=pixels*(v.xy+v.z*eye.xy/depth);
+        float speed=length(motion);
+        vec2 axis=speed>.001?motion/speed:vec2(0.,1.);
+        // The projected area stays the same when walking resolution or
+        // zoom changes. Integrate the pixel and a short daylight exposure
+        // along the projected fall direction, conserving total light.
+        float diameter=pixels*(.0107+.0121*flake);
+        float width2=10.8+diameter*diameter;
+        float trail=.013*speed;
+        vec2 extent=sqrt(vec2(width2+trail*trail,width2));
+        float energy=diameter*diameter/(extent.x*extent.y);
+        opacity=(.48+.23*flake)*energy*(1.-smoothstep(11.,23.,d))*
+          smoothstep(.35,1.14,d)*smoothstep(.25,.58,-eye.z)*flow.w;
+        // Include the Gaussian tail. Clipping the sprite around its
+        // bright core makes total light fluctuate across pixel centres.
+        xy=position.xy*1.5;
+        vec2 offset=mat2(axis,vec2(-axis.y,axis.x))*(extent*xy);
         gl_Position=projectionMatrix*eye;
+        gl_Position.xy+=gl_Position.w*offset/viewport.zw;
       }`,
     fragmentShader: /* glsl */`
       uniform float dusk;
       varying float opacity;
+      varying vec2 xy;
       void main(){
-        vec2 xy=gl_PointCoord*2.-1.;
-        float cover=exp(-3.76*dot(xy,xy))*(1.-smoothstep(.61,1.,dot(xy,xy)));
+        float cover=exp(-3.76*dot(xy,xy))*(1.-smoothstep(1.40,2.25,dot(xy,xy)));
         vec3 albedo=mix(vec3(1.14,1.28,1.46),vec3(.229,.347,.538),dusk);
         gl_FragColor=vec4(albedo,cover*opacity);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`
   });
-  const snow=new THREE.Points(geometry,material);
+  const snow=new THREE.Mesh(geometry,material);
+  snow.onBeforeRender=renderer=>renderer.getCurrentViewport(viewport.value);
   snow.name='Quiet snowfall';snow.frustumCulled=false;snow.raycast=()=>{};scene.add(snow);
-  return {
+  const weather={
     groundHeight,
     setDusk(t){dusk.value=t;},
     update(dt,time) {
+      // Reduced motion leaves the snow fixed. Let those flakes be
+      // integrated like all other static points in the four exposures.
+      material.blendDstAlpha=dt>0?THREE.OneMinusSrcAlphaFactor:THREE.OneFactor;
       const breeze=.086+.052*Math.sin(time*.41);
       for(let i=0;i<count;i++) {
         const k=i*3,s=seeds[i],phase=s*731+time*(.64+s);
-        const x=positions[k]+=(breeze+.086*Math.sin(phase))*dt;
-        const y=-(positions[k+2]+=(.041+.083*Math.cos(phase*.76))*dt);
-        const h=positions[k+1]-=(.39+s*.53)*dt;
-        // Preserve the actual roof outline, including the notched porch.
-        if(x>28||x< -14||y>29||y< -44||h<-.43||
-          (h<=nearSurface(x,y)&&h<=surfaceAt(x,y)+.12))reset(i,true);
+        const vx=breeze+.086*Math.sin(phase),vy=-(.39+s*.53),vz=.041+.083*Math.cos(phase*.76);
+        const x=positions[k]+=vx*dt,y=-(positions[k+2]+=vz*dt),h=positions[k+1]+=vy*dt;
+        // Ease onto the actual roof or snow surface, never the broad grid.
+        const clearance=h<=nearSurface(x,y)?h-surfaceAt(x,y)-.02:1;
+        if(x>28||x< -14||y>29||y< -44||h<-.43||clearance<=0){
+          reset(i,true);flow.setXYZW(i,vx,vy,vz,0);
+        }else{
+          flow.setXYZW(i,vx,vy,vz,Math.min(1,clearance/.12,Math.max(0,16.6-h)/.35));
+        }
       }
-      attribute.needsUpdate=true;
+      centres.needsUpdate=flow.needsUpdate=true;
     }
   };
+  weather.update(0,0);
+  return weather;
 }

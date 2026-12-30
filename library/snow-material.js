@@ -261,20 +261,31 @@ const surface=/* glsl */`
         albedo*=.73+.27*smoothstep(-.10,.69,p.y);
         wrap=.06;
       #endif
+      #if defined(EVERGREEN) || defined(BOUGH_SNOW)
+        // Distances to the three sides of the spray in screen pixels.
+        // Even a solid mip must keep the fractional silhouette of a twig.
+        vec3 edge=vec3(vSprig.x-(128./255.)*vSprig.y,
+                       1.-vSprig.x-(127./255.)*vSprig.y,vSprig.y);
+        vec3 dx=dFdx(edge),dy=dFdy(edge);
+        vec3 span=sqrt(dx*dx+dy*dy);
+        vec3 fill=clamp(.615+edge/max(span,vec3(.00001)),0.,1.);
+        // Retain the dark central rib in distant mips. A spray is a
+        // cluster of overlapping needles, even along its outer edge.
+        alpha=fill.x*fill.y*fill.z;
+      #endif
       #ifdef EVERGREEN
-        // Each original triangular spray gets a stem with a comb of narrow
-        // side shoots. Smooth long-distance coverage avoids needle shimmer.
         float y=vSprig.y;
         vec2 st=vec2(vSprig.z>.5?vSprig.x:1.-vSprig.x,y);
         st.y+=.027*(vSprig.z-.5);
         float mask=texture2D(shootMask,st,.46).r;
-        float aa=smoothstep(.018,.15,fwidth(y));
+        float aa=smoothstep(.014,.12,span.z);
         float coverage=smoothstep(.22-.12*aa,.68-.29*aa,mask);
-        if(coverage<.13)discard;
-        // The HDR target is single-sample. Its alpha marks moving
-        // coverage for the temporal resolve. Static cutouts must
-        // participate in the same four exposures as the ground.
-        alpha=1.;
+        // Keep the stem opaque. Integrate the tapered side needles over
+        // a narrow interval around the original mask's clipping point.
+        float mid=.292-.151*aa;
+        alpha*=smoothstep(mid-.145,mid+.110,mask);
+        if(alpha<.12)discard;
+        alpha*=1.+.59*(1.-alpha);
         float tip=1.-smoothstep(.75,1.,y);
         float shade=.69+.64*vSprig.z;
         albedo*=shade*vec3(.92,1.09,1.06)*(.70+.49*coverage);
@@ -286,9 +297,9 @@ const surface=/* glsl */`
       #endif
       #ifdef BOUGH_SNOW
         float mask=texture2D(shootMask,vSprig.xy,.43).r;
-        alpha=smoothstep(.065,.45,mask);
+        alpha*=smoothstep(.021,.242,mask);
         if(alpha<.12)discard;
-        alpha=1.;
+        alpha*=1.+.59*(1.-alpha);
         float crystal=haze(p.xz*10.+p.y);
         float distant=smoothstep(3.,23.,length(p-cameraPosition));
         snow=(.792+.143*crystal)*(1.-.319*distant);
@@ -341,6 +352,15 @@ export function applySnowMaterial(material, uniforms, type) {
   const features=type.split(' ').map(k=>'#define '+k+'\n').join('');
   const fragment=features+atmosphere+parameters+(type==='WATER'?creek:'')+surface;
   material.alphaToCoverage=false;
+  if(type==='EVERGREEN'||type==='BOUGH_SNOW'){
+    // Keep depth writes and opaque ordering. RGB gets fractional needle
+    // coverage, while the history mask in alpha stays static.
+    material.blending=THREE.CustomBlending;
+    material.blendSrc=THREE.SrcAlphaFactor;
+    material.blendDst=THREE.OneMinusSrcAlphaFactor;
+    material.blendSrcAlpha=THREE.ZeroFactor;
+    material.blendDstAlpha=THREE.OneFactor;
+  }
   material.onBeforeCompile=shader=>{
     Object.assign(shader.uniforms,uniforms);
     shader.vertexShader=features+vertexShader;

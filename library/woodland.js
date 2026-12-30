@@ -93,7 +93,7 @@ function makeLight(data){
 }
 
 function prepareSprays(g,seed){
-  const p=g.attributes.position.array,ix=g.index.array;
+  const p=g.attributes.position.array;
   const uv=new Uint8Array(p.length),random=generator(seed);
   function span(a,b){
     const x=p[a]-p[b],y=p[a+1]-p[b+1],z=p[a+2]-p[b+2];
@@ -102,8 +102,8 @@ function prepareSprays(g,seed){
   function place(i,x,y,key){uv[i]=x;uv[i+1]=y;uv[i+2]=key;}
   // Branch sprays are triangular fans without UVs. Set the widest two sides
   // on either side of the stem. The base spans the shortest of three edges.
-  for(let i=0;i<ix.length;i+=3){
-    const a=ix[i]*3,b=ix[i+1]*3,c=ix[i+2]*3;
+  for(let a=0;a<p.length;a+=9){
+    const b=a+3,c=a+6;
     const ab=span(a,b),bc=span(b,c),ca=span(c,a),key=random()*256;
     const tip=ab<bc&&ab<ca?c:bc<ca?a:b;
     place(tip,128,255,key);
@@ -121,7 +121,14 @@ function illuminate(exterior,data,uniforms){
     const g=node.geometry, n=g.attributes.position.count;
     const lightSamples=data?data.subarray(offset,offset+n):new Uint8Array(n).fill(0xba);
     g.setAttribute('lightSample',new THREE.BufferAttribute(lightSamples,1));
-    if(types[i]==='EVERGREEN'||types[i]==='BOUGH_SNOW')prepareSprays(g,1042+i*13);
+    if(types[i]==='EVERGREEN'||types[i]==='BOUGH_SNOW'){
+      // The original pine sprays share some corners. Expand after attaching
+      // the bake so each triangle keeps its own stem, tip and random key.
+      node.geometry=g.index?g.toNonIndexed():g;
+      prepareSprays(node.geometry,1042+i*13);
+      // Blend cut edges over the sky and opaque terrain, before falling snow.
+      node.renderOrder=types[i]==='BOUGH_SNOW'?902:901;
+    }
     if(data&&i>=19&&i<=21){
       // The native 21-vertex bank stones need a little seat in the snow.
       const p=g.attributes.position.array;
