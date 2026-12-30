@@ -367,11 +367,39 @@ vec3 plankLight(vec3 c,vec3 direct,float depth){
   float dz=abs(prev.w-past.a);
   float threshold=.0016+.006*prev.w;
   if(past.a<.01)return c;
-  if(!woodland&&dz>=threshold)return c;
+  float depthWeight=1.-smoothstep(.16*threshold,threshold,dz);
+  // At an interpolated history coordinate, repeated bilinear reads
+  // can wash out the paper edge. Prefer a well-centred fresh sample
+  // when history spans several output texels.
+  float trust=1.;
+  if(!woodland){
+   vec2 phase=abs(fract((uv+previousJitter)*vec2(textureSize(previousMap,0)))-.5);
+   float spread=smoothstep(.02,.46,dot(phase,1.-phase));
+   trust=1.-.48*spread;
+   depthWeight*=1.-.068*spread;
+  }
+  // A fixed eye maps each ray to one previous position at every depth.
+  // Preserve static edge coverage during a turn, even where the closest
+  // texel and the interpolated prior sample straddle a silhouette.
+  if(!woodland&&depthWeight<.91){
+   depthWeight=max(depthWeight,.91*history.y*trust);
+   // At nearby depths a translation can move the two points along
+   // this ray by very different amounts. Bound that separation in
+   // source pixels and reject distant layers before relaxing the test.
+   if(depthWeight<.78&&dz<threshold){
+    vec4 origin=reproject[3];
+    vec2 turn=.5+.5*(prev.xy-origin.xy)/max(.001,prev.w-origin.w);
+    vec2 separation=(uv-turn)/px*(dz/past.a);
+    float close=1.-smoothstep(.64*threshold,threshold,dz);
+    float together=1.-smoothstep(.0016,.0576,dot(separation,separation));
+    depthWeight=max(depthWeight,.72*close*together*trust);
+   }
+   if(depthWeight<=0.)return c;
+  }
   vec2 delta=(at-uv)/px;
   float motion=length(delta);
   float uncertain=0.;
-  float keep=(1.-smoothstep(.16*threshold,threshold,dz))*history.x;
+  float keep=depthWeight*history.x;
   // Prefer the exposure closest to a real geometry sample. Screen
   // reuse stays depth-tested, so an uncovered edge starts fresh.
   vec2 relativePixel=fract(at/px)-.5;
@@ -405,14 +433,37 @@ vec3 plankLight(vec3 c,vec3 direct,float depth){
   vec3 pad=.045*c+.0025;
   // The axial neighbours can miss a very fine branch. Allow it
   // to contribute a fraction of the measured contrast near an edge.
-  if(woodland)pad+=min((hi-lo)*.16,vec3(.057));
-  vec3 old=clamp(past.rgb,lo-pad,hi+pad);
+  if(woodland){
+   float backing=(1.-uncertain)*smoothstep(2.7,9.,prev.w);
+   pad+=min((hi-lo)*(.16+.098*backing),vec3(.057+.026*backing));
+  }
+  vec3 restore=past.rgb;
+  if(woodland&&history.y<.5){
+   // The bilinear reprojection removes more contrast on a half-texel
+   // shift than an integral one. Restore part of the lost curvature
+   // along each axis. Clamp the result to both the previous and the
+   // new local exposure, so a dark bough never leaves a white halo.
+   vec2 t=uv+previousJitter;
+   vec2 dp=1./vec2(textureSize(previousMap,0));
+   vec2 f=fract(t/dp-.5);
+   vec2 variance=f*(1.-f);
+   vec3 l=textureLod(previousMap,t-vec2(dp.x,0.),0.).rgb;
+   vec3 r=textureLod(previousMap,t+vec2(dp.x,0.),0.).rgb;
+   vec3 u=textureLod(previousMap,t-vec2(0.,dp.y),0.).rgb;
+   vec3 v=textureLod(previousMap,t+vec2(0.,dp.y),0.).rgb;
+   vec3 yy=variance.x*(past.rgb-.5*(l+r))+variance.y*(past.rgb-.5*(u+v));
+   vec3 lower=min(past.rgb,min(min(l,r),min(u,v)));
+   vec3 upper=max(past.rgb,max(max(l,r),max(u,v)));
+   float calm=(1.-.71*uncertain)*(1.-smoothstep(25.,55.,motion));
+   restore=clamp(past.rgb+0.48*calm*yy,lower,upper);
+  }
+  vec3 old=clamp(restore,lo-pad,hi+pad);
   // Shiny objects and transparent layers can have independent optical
   // flow. A changing highlight has a shorter memory than flat paint.
   vec3 relative=abs(c-past.rgb)/(.029+c+abs(past.rgb));
   float shiftLight=max(relative.r,max(relative.g,relative.b));
   if(woodland && shiftLight>.59)keep*=1.-.14*uncertain;
-  float opticalChange=woodland?.127:.72;
+  float opticalChange=woodland?.072+.062*uncertain:.72;
   if(!woodland&&shiftLight>.13){
    // Turning in place does not change a world point's reflection ray.
    // Compare the depth-tested point with the same direction at infinity.
@@ -426,8 +477,8 @@ vec3 plankLight(vec3 c,vec3 direct,float depth){
    opticalChange-=.43*overlap*smoothstep(.048,.241,range);
   }
   keep*=1.-opticalChange*smoothstep(.13,.65,shiftLight);
-  keep*=woodland?mix(.878,.462,smoothstep(9.,48.,motion)):mix(.742,.373,smoothstep(1.,54.,motion));
-  keep=min(woodland?.923:.86,keep*(.974+.42*offCentre));
+  keep*=woodland?mix(.911,.495,smoothstep(10.,50.,motion)):mix(.742,.373,smoothstep(1.,54.,motion));
+  keep=min(woodland?.932:.86,keep*(.974+.42*offCentre));
   keep*=(1.-.08*uncertain)*(1.-smoothstep(64.,145.,motion));
   return mix(c,old,keep);
  }
@@ -492,6 +543,11 @@ void main(){
    // Filter unresolved contrast, especially needles against snow,
    // in local exposure space. Never put moving snow in the history.
    vec2 d=px*.62;
+   #ifdef MOVING
+    // Begin with a narrower local filter when a new surface comes into
+    // view and the same ray traverses more than one layer of foliage.
+    d*=mix(0.89,1.,history.y);
+   #endif
    vec3 c0=textureLod(lightMap,at+d,0.).rgb;
    vec3 c1=textureLod(lightMap,at-d,0.).rgb;
    vec3 c2=textureLod(lightMap,at+vec2(-d.x,d.y),0.).rgb;
@@ -585,8 +641,10 @@ void main(){
  // progressively. The fourth and all subsequent sets stand alone.
  if(linger>0.&&old>.996){
   vec4 prior=texture2D(walking,at-walkJitter);
-  vec3 limit=.005+.34*c;
-  vec3 entering=clamp(prior.rgb,c-limit,c+limit);
+  // The final walking image and the four new samples share an eye.
+  // A dark sample can be the shadowed side of a bright narrow edge.
+  // Bound a large outlier without clipping the rest of that edge away.
+  vec3 entering=min(prior.rgb,c*2.8+.107);
   vec3 point=worldEye+worldAxes*vec3((2.*at-1.+shift)*lens,-1.)*prior.a;
   if(prior.a>1.5&&(point.z< -8.47||point.z>2.89||point.x>9.08||point.x<-.13)){
    // Reduce the old contribution as the native-resolution samples
@@ -600,7 +658,11 @@ void main(){
    vec3 y=vec3(.22,.68,.1);
    float fresh=sqrt(.07+dot(c,y)),fromWalk=sqrt(.07+dot(carried,y));
    c=mix(c,carried,hold*fresh/mix(fromWalk,fresh,hold));
-  }else if(prior.a>0.)c=mix(c,entering,linger);
+  }else if(prior.a>0.){
+   vec3 y=vec3(.22,.68,.1);
+   float fresh=sqrt(.044+dot(c,y)),previous=sqrt(.044+dot(entering,y));
+   c=mix(c,entering,linger*fresh/mix(previous,fresh,linger));
+  }
  }
  gl_FragColor=vec4(c,1.);
  #include <tonemapping_fragment>
@@ -645,6 +707,7 @@ export function createOptics(renderer){
  // during one walk, even when a window camera needs to refresh.
  let walkScale=lean?.86:.815;
  const stop={image:null,shift:new THREE.Vector2(),weight:0};
+ let following=false,walkPace=20,recent=0;
  let travelling,slow=false,first=0,previous,pace=18,settle=0;
  let held,ladder,samples=0,tier=2,weight=1,quality=0,scale=1,lastDusk=0;
  const view=new THREE.Matrix4(),last=new THREE.Matrix4();
@@ -662,12 +725,20 @@ export function createOptics(renderer){
   // walk quality when a slower room opens into a compact reading bay.
   if(dt>4&&dt<165&&scale===1&&selected==null){
    pace=pace*.91+dt*.09;
-   if(++first>26&&pace>31.4)slow=true;
+   // Track sustained walking cost separately from the full-resolution
+   // samples taken while at rest. Exclude arrivals, dropped tabs, and
+   // the first warm-up draw when the resolution can be changing.
+   if(following&&moving&&!reset){
+    walkPace+=.14*(Math.min(dt,walkPace+23.)-walkPace);
+    recent++;
+   }
+   if(++first>26&&pace>31.4&&(lean||pace>43||recent>=9&&walkPace>29.6))slow=true;
    else if(first>48&&pace<22.9)slow=false;
    if(pace>51)tier=1;
    else if(pace<22)tier=3;
    else if((tier===3&&pace>30)||(tier===1&&pace<38))tier=2;
   }
+  following=moving&&scale===1&&selected==null&&!reset;
   if(!lean&&slow&&!travelling)walkScale=pace>43?.716:.815;
   if(reset||light>.008){stop.image=null;stop.weight=0;}
   const next=slow&&moving?walkScale:1;
@@ -725,9 +796,15 @@ function pipeline(renderer,scale,refine,traceable,motion,stop){
   u.d.value=n>3?plates[(k+1)%4].texture:u.a.value;
   u.walking.value=stop.image;
   u.linger.value=stop.image?stop.weight*(4-n)*.241:0;
+  // Keep the first moment centred even when only three of the four
+  // subpixel phases have arrived. Give an unused duplicate texture
+  // the same mask coordinates as the plate it repeats.
+  const partial=n===3?offsets[(k+1)%4]:null;
   for(let i=0;i<4;i++){
-   const o=offsets[(k-i+4)%4];
-   u.planeOffset.value[i].set(o[0],o[1]).multiplyScalar(n===1?1:.60);
+   const back=i<n?i:i===2?n-1:0;
+   const o=offsets[(k-back+4)%4],offset=u.planeOffset.value[i];
+   offset.set(o[0],o[1]).multiplyScalar(n===1?1:.60);
+   if(partial){offset.x-=partial[0]*(.4/3);offset.y-=partial[1]*(.4/3);}
   }
   u.count.value=n;mix(null);
   k=(k+1)%4;
@@ -768,6 +845,10 @@ function pipeline(renderer,scale,refine,traceable,motion,stop){
    reproject.multiplyMatrices(previousClip,camera.matrixWorld);
    previousClip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
    history.x=valid?weight:0;
+   // The projected current eye has x=y=w=0 for a pure turn or a lens
+   // shift. Test once per frame in double precision, before GLSL.
+   const projected=reproject.elements;
+   history.y=Math.max(Math.abs(projected[12]),Math.abs(projected[13]),Math.abs(projected[15]))<1e-7?1:0;
    follow.uniforms.previousJitter.value.copy(follow.uniforms.exposureShift.value);
    follow.uniforms.exposureShift.value.set(.5*(p[8]-x),.5*(p[9]-y));
   }else valid=false;

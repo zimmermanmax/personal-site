@@ -1,3 +1,4 @@
+const reissuedJackets=new Set(["covers","f10","f13","f14","f15","f19","f20","f22","f24","f25","f29","f3","f30","f31","f33","f35","f36","f38","f39","f4","f41","f43","f45","f46","f47","f48","f49","f51","f53","f55","f56","f57","f58","f6","f60","f61","f62","f63","f64","f7","f73","f76","f77","r1","r10","r12","r13","r14","r16","r18","r19","r2","r23","r25","r26","r27","r28","r30","r34","r35","r36","r37","r39","r4","r7","r9","reverse"]);
 const engravedPrints=new Set(["covers","f0","f11","f12","f13","f19","f2","f32","f5","f51","f58","f67","f68","f69","f7","f70","f71","f74","f75","f78","r18","r26","r29","r33","r4","r40","r42","r43","r44","reverse"]);
 const resetSpines=new Set(["s0","s1","s10","s12","s13","s14","s15","s16","s17","s18","s19","s2","s20","s21","s22","s23","s24","s25","s27","s28","s29","s3","s30","s31","s32","s33","s34","s35","s36","s37","s38","s39","s4","s5","s6","s7","s8","s9","spines"]);
 // The catalogue stays untouched. Measured poses and the set-back of every piece
@@ -20,7 +21,7 @@ const white=new THREE.Color(1,1,1);
 const updatedPress=new Set(["covers","f1","f12","f13","f16","f20","f22","f26","f27","f3","f30","f32","f33","f35","f36","f37","f39","f40","f41","f43","f44","f46","f48","f49","f51","f54","f55","f56","f57","f58","f59","f6","f60","f61","f62","f63","f65","f71","f74","f77","f9","r0","r1","r11","r13","r16","r19","r2","r20","r21","r23","r24","r25","r29","r3","r30","r31","r32","r34","r36","r42","r6","r9","reverse"]);
 const correctedJackets=new Set(["covers","f11","f24","f26","f36","f37","f4","f40","f41","f45","f49","f5","f50","f52","f56","f6","f63","f73","r1","r10","r16","r19","r22","r27","r29","r35","r6","r7","reverse"]);
 const correctedSpines=new Set(["s0","s11","s12","s14","s16","s17","s18","s19","s2","s20","s21","s22","s23","s24","s25","s26","s27","s28","s29","s3","s30","s35","s36","s37","s38","s39","s4","s5","s6","s7","s8","spines"]);
-export const printVersion=name=>engravedPrints.has(name)?37:correctedJackets.has(name)?35:updatedPress.has(name)?34:33;
+export const printVersion=name=>reissuedJackets.has(name)?38:engravedPrints.has(name)?37:correctedJackets.has(name)?35:updatedPress.has(name)?34:33;
 function pressURL(name){
   if(name==='reverse'||/^r[0-9]+$/.test(name))return './assets/reverses-v33/'+name+'.webp?v='+printVersion(name);
   if(name==='covers'||/^f[0-9]+$/.test(name))return './assets/bindings-v33/'+name+'.webp?v='+printVersion(name);
@@ -389,13 +390,23 @@ export function boardGeometry(smooth=true){
       for(const j of sign)polygon(point(i,j,-1,a),point(i,j,1,a),point(i,j,1,b),point(i,j,-1,b));
     }
   }
-  g.setAttribute('position',new THREE.Float32BufferAttribute(verts,3));
   if(smooth){
-    // At each end of a chamfer the tangent meets a flat panel. Share those
-    // normals across the cut to keep the narrow highlight continuous as the
-    // eye moves, without subdividing the 1,934 boards.
-    const normals=verts.map(v=>Math.abs(v)===.5?Math.sign(v):0);
-    g.setAttribute('normal',new THREE.Float32BufferAttribute(normals,3));
-  }else g.computeVertexNormals();
+    // The chamfer meets a flat panel at every sample. Keep the original
+    // winding and interpolate those tangent normals from 24 shared points.
+    const pos=[],normal=[],idx=[],seen=new Map();
+    for(let j=0;j<verts.length;j+=3){
+      const xyz=verts.slice(j,j+3),key=xyz.join(',');
+      if(!seen.has(key)){
+        seen.set(key,pos.length/3);pos.push(...xyz);
+        normal.push(...xyz.map(x=>Math.abs(x)===.5?Math.sign(x):0));
+      }
+      idx.push(seen.get(key));
+    }
+    g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+    g.setAttribute('normal',new THREE.Float32BufferAttribute(normal,3));
+    g.setIndex(idx);
+  }else{
+    g.setAttribute('position',new THREE.Float32BufferAttribute(verts,3));g.computeVertexNormals();
+  }
   return g;
 }

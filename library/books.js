@@ -1,7 +1,7 @@
 import { rememberView,stampLight } from './book-light.js';
 import { trackDesk } from './desk-shadow.js';
 import * as THREE from 'three';
-import { orderShelves, updateContact, shelfDetails, cutLeaves, shelfLight, wrap, liningDepth, setDusk } from './binding-tools.js';
+import { orderShelves, updateContact, shelfDetails, cutLeaves, shelfLight, boardRadius, wrap, liningDepth, setDusk } from './binding-tools.js';
 import { nearPress } from './binding-near.js';
 import { createShelfPaperMaterial } from './book-finish.js';
 import { shelfItem, createSpines, createFaces, signatures, boardGeometry, lowMemory } from './shelf-press.js';
@@ -13,7 +13,16 @@ export function createBooks(scene,records,layout){
   const shelves=orderShelves(items);
   const cube=new THREE.BoxGeometry(1,1,1),cloth=shelfLight(new THREE.MeshStandardMaterial({roughness:.76}));
   const volumes=new THREE.InstancedMesh(cube,new THREE.MeshBasicMaterial({visible:false}),count);
-  const boards=new THREE.InstancedMesh(boardGeometry(),cloth,count*2);
+  const edges=boardGeometry(),radii=new THREE.InstancedBufferAttribute(new Uint16Array(count*6),3,true);
+  edges.setAttribute('caseRoll',radii);
+  const surface=new THREE.MeshStandardMaterial({roughness:.76});
+  surface.onBeforeCompile=shader=>{
+    shader.vertexShader='attribute vec3 caseRoll;\n'+shader.vertexShader;
+    shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
+      transformed=sign(position)*(.5-(1.-abs(normal))*caseRoll);`);
+  };
+  surface.customProgramCacheKey=()=>'rolled-board-38';
+  const boards=new THREE.InstancedMesh(edges,shelfLight(surface),count*2);
   const backs=new THREE.InstancedMesh(cube,cloth,count);
   const paperGeometry=cutLeaves();
   const pages=new THREE.InstancedMesh(paperGeometry,shelfLight(signatures(createShelfPaperMaterial(paperGeometry,items,true))),count);
@@ -32,6 +41,8 @@ export function createBooks(scene,records,layout){
       p.set((j-.5)*(w-board-wrap),0,0).applyQuaternion(pose).add(center);
       boards.setMatrixAt(2*i+j,m.compose(p,pose,d.set(board-wrap,h,depth)));
       boards.setColorAt(2*i+j,color);
+      const r=boardRadius(s);
+      radii.setXYZ(2*i+j,r/(board-wrap),r/h,r/depth);
     }
     p.set(0,0,-(depth-liningDepth)/2).applyQuaternion(pose).add(center);
     backs.setMatrixAt(i,m.compose(p,pose,d.set(w-2*board,h,liningDepth)));

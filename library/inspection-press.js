@@ -4,8 +4,8 @@ import { stampLight } from './book-light.js';
 // In the reader the front faces the camera and the spine sits on its left.
 import * as THREE from 'three';
 import { paintBookBack, createShelfPaperMaterial } from './book-finish.js';
-import { enrich, grain, nativeFold, handDetails, nativeCordMaterial, cordDye, threadPitch, liningDepth, jacketGeometry, cutLeaves, wrap, shelfLight, handLight } from './binding-tools.js';
-import { stock, finishRoughness, signatures, boardGeometry, detailTile } from './shelf-press.js';
+import { enrich, grain, nativeFold, foldReturns, roundedCase, handDetails, nativeCordMaterial, cordDye, threadPitch, liningDepth, jacketGeometry, cutLeaves, wrap, shelfLight, handLight } from './binding-tools.js';
+import { stock, finishRoughness, signatures, detailTile } from './shelf-press.js';
 
 const loader=new THREE.TextureLoader();
 let leafTemplate;
@@ -81,7 +81,7 @@ function unpack(value){
 // Preserve each selected model's original rolled caps, folds, vertex patina,
 // bevelled page block and binding threads. UVs are remapped from its large
 // production sheet to the one selected print. Face artwork is loaded separately.
-function nativeParts(packet){
+function nativeParts(packet,s=null){
   const vertex=unpack(packet.mesh),indices=unpack(packet.indices),sets=Array.from({length:4},()=>({
     pos:[],normal:[],color:[],uv:[],faces:[],byIndex:new Map()
   }));
@@ -115,6 +115,7 @@ function nativeParts(packet){
       g.setAttribute('uv',new THREE.Float32BufferAttribute(uv.map((x,i)=>(x-lo[i%2])/(hi[i%2]-lo[i%2])),2));
       g.setAttribute('color',new THREE.Float32BufferAttribute(color,3));
     }
+    if(part===2&&s?.wall==='South'&&s.case!==0)foldReturns(g,true);
     return g;
   });
 }
@@ -156,7 +157,7 @@ export function heldBook(book,slot){
   };
   const replaceCase=()=>{
     for(const o of [...body.children]){
-      if(o.material===paper)continue;
+      if(o.material===paper||o===caseMesh)continue;
       o.geometry.dispose();o.removeFromParent();
     }
   };
@@ -172,24 +173,11 @@ export function heldBook(book,slot){
   const spine=enrich(material({...surface,vertexColors:true,map:spineTexture}),{spine:true,held:copy});
   const names=['Held boards','Held paper','Held spine','Held endbands'],mats=[leather,paper,spine,cords];
   const piece=(g,part)=>{
-    if(part===0){
-      const p=g.attributes.position;
-      for(let i=0;i<p.count;i++){
-        const z=p.getZ(i),coat=THREE.MathUtils.clamp((Math.abs(z)-w*.5+board)/board,0,1);
-        p.setZ(i,z-Math.sign(z)*wrap*coat);
-      }
-      boardUV(g);
-    }
+    if(part===0)boardUV(g);
     if(part===3)cordUV(g,copy);
     return attach(body,g,mats[part],names[part]);
   };
-  // Immediate physical model also serves the two cases outside the v27 pass.
-  for(const sign of [-1,1]){
-    const g=boardGeometry(false);
-    g.scale(board,h,d);g.rotateY(-Math.PI/2);g.translate(0,0,sign*(w-board)/2);
-    piece(g,0);
-  }
-  piece(new THREE.BoxGeometry(liningDepth,h,w-2*board).translate(-(d-liningDepth)/2,0,0),0);
+  const caseMesh=piece(roundedCase(copy),0);
   piece(cutLeaves(copy),1);
   const rolled=nativeFold(copy);
   rolled.rotateY(-Math.PI/2);piece(rolled,2);
@@ -276,12 +264,12 @@ export function heldBook(book,slot){
       return r.json();
     }).then(async packet=>{
       if(disposed)return;
-      const geometry=nativeParts(packet);
-      // Keep the native case and rolled binding. The cut block below it
-      // resolves its recessed fore-edge and individual gatherings.
+      const geometry=nativeParts(packet,copy);
+      // Retain the measured case and cut leaves. Only swap the printed
+      // spine and wound bands when the packed native model arrives.
       replaceCase();geometry.forEach((g,i)=>{
         if(!g)return;
-        if(i===1)g.dispose();else piece(g,i);
+        if(i<2)g.dispose();else piece(g,i);
       });
       if(geometry[3])fittings.native();
       body.userData.nativeBinding=true;

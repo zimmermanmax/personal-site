@@ -396,6 +396,47 @@ export function jacketGeometry(fine=false,width=.175,height=.27,board=.0025){
 // Same folded cross section and sample positions as the Blender press.
 // The centre is at the centre of the slot. X increases along printed U,
 // Y is upward, Z points towards the viewer at the spine.
+// Fold the otherwise exposed clearance back into the binding. The original
+// printed vertices, normals, ink coordinates and triangulation are untouched.
+// Coordinates are read from the four real corners, including packet quantization.
+export function foldReturns(g,native=false){
+  const a=g.attributes,p=a.position,uv=a.uv;
+  const corners=Array(4);
+  for(let i=0;i<p.count;i++){
+    const u=uv.getX(i),v=uv.getY(i);
+    if((u===0||u===1)&&(v===0||v===1))corners[v===0?u:3-u]=i;
+  }
+  if(corners.includes(undefined))throw new Error('Missing fold corners');
+  const pos=Array.from(p.array),normal=Array.from(a.normal.array),st=Array.from(uv.array);
+  const colors=Array.from(a.color.array),indices=Array.from(g.index.array);
+  const edge=j=>new THREE.Vector3().fromBufferAttribute(p,corners[j]);
+  function inside(q){
+    const v=q.clone();
+    if(native){v.x+=.00054;v.z-=Math.sign(v.z)*.00059;}
+    else{v.z-=.00054;v.x-=Math.sign(v.x)*.00059;}
+    v.y-=Math.sign(v.y)*.00049;
+    return v;
+  }
+  for(let j=0;j<4;j++){
+    const k=(j+1)%4,base=pos.length/3;
+    const left=edge(j),right=edge(k),lo=inside(left),hi=inside(right);
+    const n=lo.clone().sub(left).cross(right.clone().sub(left)).normalize();
+    for(const [vertex,corner,inset]of [[left,j,false],[lo,j,true],[hi,k,true],[right,k,false]]){
+      pos.push(vertex.x,vertex.y,vertex.z);normal.push(n.x,n.y,n.z);
+      const point=corners[corner],u=uv.getX(point),v=uv.getY(point);
+      // Stay in the boundary texel and preserve a usable texture tangent.
+      st.push(inset?u+(.5-u)*.00016:u,inset?v+(.5-v)*.00016:v);
+      const strength=inset?.51:.91;
+      colors.push(a.color.getX(point)*strength,a.color.getY(point)*strength,a.color.getZ(point)*strength);
+    }
+    indices.push(base,base+1,base+2,base,base+2,base+3);
+  }
+  for(const [name,v,size]of [['position',pos,3],['normal',normal,3],['uv',st,2],['color',colors,3]])
+    g.setAttribute(name,new THREE.Float32BufferAttribute(v,size));
+  g.setIndex(indices);
+  return g;
+}
+
 export function nativeFold(s){
   const {width:w,height:h,depth:d,print}=s;
   // Upstairs the roll clears an existing bevel. Match the positive
@@ -433,7 +474,76 @@ export function nativeFold(s){
   g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
   g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
   g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
-  g.setIndex(faces);g.computeVertexNormals();return g;
+  g.setIndex(faces);g.computeVertexNormals();return gallery?foldReturns(g):g;
+}
+
+// A short-radius board softened according to its cover stock. The same
+// per-volume dimensions are used by the shelf, hand and editable master.
+export function boardRadius(s){
+  const variation=(Number(s.bookId)%83)/82;
+  return ([245,276,311,345][s.print.finish]+Math.round(32*(variation-.5)))*1e-6;
+}
+
+// One closed body before and after the rolled print arrives. X is the
+// fore-edge axis, Y is up, Z is the paper thickness in the inspection view.
+export function roundedCase(s){
+  const {width:w,height:h,depth:d}=s,b=Math.min(.0025,.08*w);
+  const vertices=[],normals=[],indices=[];
+  const radius=boardRadius(s),signs=[-1,1],samples=3;
+  const position=i=>new THREE.Vector3().fromArray(vertices,3*i);
+  function triangle(i,j,k){
+    const a=position(i),normal=position(j).sub(a).cross(position(k).sub(a));
+    if(normal.dot(new THREE.Vector3().fromArray(normals,3*i))<0)indices.push(i,k,j);
+    else indices.push(i,j,k);
+  }
+  function quad(i,j,k,l){triangle(i,j,k);triangle(i,k,l);}
+  for(const side of signs){
+    const lookup=new Map(),center=(w-b-wrap)*.5*side;
+    const half=[.5*d,.5*h,.5*(b-wrap)];
+    function point(sign,weights){
+      const tag=sign.join('/')+'|'+weights.join('/');
+      if(lookup.has(tag))return lookup.get(tag);
+      const index=vertices.length/3,length=Math.hypot(...weights);
+      lookup.set(tag,index);
+      for(let j=0;j<3;j++){
+        const n=sign[j]*weights[j]/length;
+        vertices.push(sign[j]*(half[j]-radius)+radius*n+(j===2?center:0));
+        normals.push(n);
+      }
+      return index;
+    }
+    for(const x of signs)for(const y of signs)for(const z of signs){
+      const get=(u,v)=>point([x,y,z],[u,v,samples-u-v]);
+      for(let u=0;u<samples;u++)for(let v=0;v<samples-u;v++){
+        triangle(get(u,v),get(u+1,v),get(u,v+1));
+        if(u+v<samples-1)triangle(get(u+1,v),get(u+1,v+1),get(u,v+1));
+      }
+    }
+    for(let axis=0;axis<3;axis++){
+      const b=(axis+1)%3,c=(axis+2)%3;
+      for(const sign of signs){
+        const at=(a,q,j)=>{
+          const where=[],weights=[0,0,0];
+          where[axis]=sign;where[b]=a;where[c]=q;
+          weights[axis]=samples-j;weights[b]=j;
+          return point(where,weights);
+        };
+        quad(at(-1,-1,0),at(1,-1,0),at(1,1,0),at(-1,1,0));
+        for(const t of signs)for(let j=0;j<samples;j++)
+          quad(at(t,-1,j),at(t,1,j),at(t,1,j+1),at(t,-1,j+1));
+      }
+    }
+  }
+  // The core keeps a flat contact plane against the lining.
+  const core=new THREE.BoxGeometry(liningDepth,h,w-2*b).translate(-(d-liningDepth)/2,0,0);
+  const offset=vertices.length/3;
+  vertices.push(...core.attributes.position.array);normals.push(...core.attributes.normal.array);
+  for(const i of core.index.array)indices.push(offset+i);
+  core.dispose();
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
+  g.setAttribute('normal',new THREE.Float32BufferAttribute(normals,3));
+  g.setIndex(indices);return g;
 }
 
 // All copies use the same local paper axes. u spans the thickness, v the height
