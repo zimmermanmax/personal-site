@@ -246,6 +246,76 @@ uniform sampler2D lightMap,shadeMap,bloomMap;
 uniform vec3 worldEye;
 uniform mat3 worldAxes;
 uniform vec2 small;
+// Top outlines of the 144 original oak boards. The staggered end joints
+// were measured from the mesh at the same height as the reflective finish.
+const vec4 boardEnds[30]=vec4[30](
+ vec4(-7.65089,-5.8392,-3.89728,-2.29641),
+ vec4(-8.33075,-6.85218,-4.43555,-1.77553),
+ vec4(-7.26117,-4.72856,-2.60049,100.0),
+ vec4(-7.99479,-5.83136,-3.83098,-1.47101),
+ vec4(-8.05305,-6.36363,-3.91179,-1.74109),
+ vec4(-7.77486,-6.17508,-3.59271,-2.134),
+ vec4(-8.23251,-6.20005,-4.44391,-1.91135),
+ vec4(-8.2666,-6.24028,-4.42388,-2.61924),
+ vec4(-7.46847,-5.43258,-3.85594,-1.54662),
+ vec4(-7.43097,-4.87711,-3.21319,-1.66897),
+ vec4(-8.22144,-5.99546,-4.5345,-2.54845),
+ vec4(-7.61772,-5.77092,-4.05764,-2.16193),
+ vec4(-7.70991,-5.25469,-3.63485,-1.53018),
+ vec4(-6.21955,-4.05804,-2.25122,100.0),
+ vec4(-8.02628,-6.25061,-4.15944,-1.64303),
+ vec4(-6.53226,-3.86857,-1.86201,100.0),
+ vec4(-6.98907,-5.08023,-3.51313,-2.01219),
+ vec4(-6.97698,-5.31996,-3.38013,-1.8197),
+ vec4(-6.62231,-4.27748,-2.09301,100.0),
+ vec4(-8.12233,-6.31093,-4.62195,-2.1273),
+ vec4(-7.92551,-5.55191,-3.37851,-1.54022),
+ vec4(-7.89716,-6.37255,-4.2286,-1.62197),
+ vec4(-8.25888,-5.62702,-3.82585,-2.21841),
+ vec4(-7.48562,-5.51439,-3.7597,-1.48307),
+ vec4(-7.54533,-5.5468,-3.98933,-1.64524),
+ vec4(-7.76329,-5.81719,-4.16249,-2.37312),
+ vec4(-8.01053,-5.39431,-3.6082,-1.62441),
+ vec4(-6.63296,-5.03105,-2.41753,100.0),
+ vec4(-7.25272,-4.77831,-2.11768,100.0),
+ vec4(-7.53077,-4.92058,-3.40101,-1.80157)
+);
+vec3 plankLight(vec3 c,vec3 direct,float depth){
+ vec3 eyeRay=worldAxes*vec3((2.*centre(at)-1.+shift)*lens,-1.);
+ float y=worldEye.y+depth*eyeRay.y;
+ if(y<-.0015||y>.00955||eyeRay.y>-.046||worldEye.y<.04)return c;
+ float t=(.009-worldEye.y)/eyeRay.y;
+ vec2 surface=worldEye.xz+t*eyeRay.xz;
+ if(surface.x<.011||surface.y< -8.388||surface.x>8.989||surface.y>-.011)return c;
+ // Length of the camera footprint across a longitudinal or end joint.
+ vec2 rake=vec2(worldAxes[0].y,worldAxes[1].y)/eyeRay.y;
+ vec2 across=2.*t*lens*px*(vec2(worldAxes[0].x,worldAxes[1].x)-rake*eyeRay.x);
+ vec2 along=2.*t*lens*px*(vec2(worldAxes[0].z,worldAxes[1].z)-rake*eyeRay.z);
+ vec4 ends=abs(surface.y-boardEnds[int(floor(surface.x/.3))]);
+ vec2 nearJoint=vec2(abs(fract(surface.x/.3+.5)-.5)*.3,min(min(ends.x,ends.y),min(ends.z,ends.w)));
+ bool side=nearJoint.x<nearJoint.y;
+ float offset=side?nearJoint.x:nearJoint.y;
+ vec2 tangent=side?across:along;
+ float span=length(tangent);
+ if(span<.00255||offset>.0033+span*.76)return c;
+ // The board gap covers only part of this pixel. Evaluate both edges
+ // of the stripe, then integrate it over the projected pixel footprint.
+ float halfWidth=.00315;
+ float fraction=clamp((min(offset+.5*span,halfWidth)-max(offset-.5*span,-halfWidth))/span,0.,1.);
+ vec2 pos=centre(at);
+ vec2 reach=tangent*px*(1.18+.0043/span)/span;
+ vec3 p=textureLod(lightMap,pos-reach,0.).rgb;
+ vec3 q=textureLod(lightMap,pos+reach,0.).rgb;
+ float aperture=smoothstep(.00255,.0085,span);
+ vec3 oak=.5*(p+q);
+ // Do not draw a bright table leg or rug across a board boundary.
+ float rise=max(abs(worldEye.y+distanceAt(pos-reach)*(eyeRay.y-dot(reach,2.*lens*vec2(worldAxes[0].y,worldAxes[1].y))) - .009),
+                abs(worldEye.y+distanceAt(pos+reach)*(eyeRay.y+dot(reach,2.*lens*vec2(worldAxes[0].y,worldAxes[1].y))) - .009));
+ aperture*=1.-smoothstep(.010,.042,rise);
+ vec3 incident=mix(direct,oak,1.-smoothstep(.0029,.0038,offset));
+ vec3 replacement=incident*(1.-0.65*fraction);
+ return max(vec3(0.),c+aperture*(replacement-direct));
+}
 #ifdef TRACING
  ${surfaces}
  uniform sampler2D reflectionMap;
@@ -272,6 +342,7 @@ uniform vec2 small;
   if(!woodland&&dz>=threshold)return c;
   vec2 delta=(at-uv)/px;
   float motion=length(delta);
+  float uncertain=0.;
   float keep=(1.-smoothstep(.16*threshold,threshold,dz))*history.x;
   // Prefer the exposure closest to a real geometry sample. Screen
   // reuse stays depth-tested, so an uncovered edge starts fresh.
@@ -284,11 +355,15 @@ uniform vec2 small;
    vec4 origin=reproject[3];
    vec2 turn=.5+.5*(prev.xy-origin.xy)/max(.001,prev.w-origin.w);
    float sweep=length((uv-turn)/px)*abs(1.-prev.w/past.a);
-   float sameRay=1.-smoothstep(.48,2.72,sweep);
+   float sameRay=1.-smoothstep(.64,3.21,sweep);
    float nearGap=abs(past.a-prev.w)/max(1.,min(past.a,prev.w));
    float farField=smoothstep(2.,8.,min(past.a,prev.w));
    float adjacent=1.-smoothstep(.12,.46,nearGap);
-   float coverage=max(adjacent,mix(.33*farField,.91+.09*farField,sameRay));
+   uncertain=(1.-sameRay)*(1.-adjacent);
+   // Share a distant, almost parallel pan. As the camera translates,
+   // preserve a fresh outline when a near bough pulls away from its background.
+
+   float coverage=max(adjacent,mix(.42*farField,.91+.09*farField,sameRay));
    keep=max(keep,coverage*.997*history.x*(1.-smoothstep(12.,42.,motion)));
   }
   // Clip in linear colour against the current footprint, including its
@@ -300,15 +375,19 @@ uniform vec2 small;
   vec3 gain=woodland?vec3(1.-.355*dot(at-.5,at-.5)):clamp((c+.006)/(frame.rgb+.006),vec3(.54),vec3(1.42));
   vec3 lo=min(c,min(min(a,b),min(d,e))*gain),hi=max(c,max(max(a,b),max(d,e))*gain);
   vec3 pad=.045*c+.0025;
+  // The axial neighbours can miss a very fine branch. Allow it
+  // to contribute a fraction of the measured contrast near an edge.
+  if(woodland)pad+=min((hi-lo)*.16,vec3(.057));
   vec3 old=clamp(past.rgb,lo-pad,hi+pad);
   // Shiny objects and transparent layers can have independent optical
   // flow. A changing highlight has a shorter memory than flat paint.
   vec3 relative=abs(c-past.rgb)/(.029+c+abs(past.rgb));
   float shiftLight=max(relative.r,max(relative.g,relative.b));
-  keep*=1.-(woodland?.107:.72)*smoothstep(.13,.65,shiftLight);
-  keep*=woodland?mix( .862,.455,smoothstep(8.,48.,motion)):mix(.742,.373,smoothstep(1.,54.,motion));
+  if(woodland && shiftLight>.59)keep*=1.-.14*uncertain;
+  keep*=1.-(woodland?.127:.72)*smoothstep(.13,.65,shiftLight);
+  keep*=woodland?mix(.878,.462,smoothstep(9.,48.,motion)):mix(.742,.373,smoothstep(1.,54.,motion));
   keep=min(woodland?.923:.86,keep*(.974+.42*offCentre));
-  keep*=1.-smoothstep(64.,145.,motion);
+  keep*=(1.-.08*uncertain)*(1.-smoothstep(64.,145.,motion));
   return mix(c,old,keep);
  }
 #endif
@@ -364,6 +443,7 @@ void main(){
   // Hits replace a small amount of the baked response, misses leave it intact.
   c+=(bounce.rgb-bounce.a*c)/received;
  #endif
+ c=plankLight(c,frame.rgb,z);
  #ifndef STORED
   vec3 outdoors=worldEye+worldAxes*vec3((2.*at-1.+shift)*lens,-1.)*z;
   bool woodland=outdoors.z< -8.47||outdoors.z>2.89||outdoors.x>9.08||outdoors.x<-.13;
@@ -384,6 +464,26 @@ void main(){
    // opening onto sunlit snow must not light the full width of the branch.
    vec3 shoulder=mean*(c+.015)/(frame.rgb+.015);
    float weight=amount*.635;
+   #ifdef MOVING
+    weight=amount*.716;
+    vec3 extremes=max(max(c0,c1),max(c2,c3))-min(min(c0,c1),min(c2,c3));
+    float point=abs(dot(c-mean,tones));
+    float unstable=smoothstep(.22,.69,(point+.15*dot(extremes,tones))/(.039+dot(tones,(mean+c)*.5)));
+    weight=mix(weight,.94,unstable);
+    // Suppress a bright pixel on a dark spray, or a dark pixel
+    // surrounded by snow. A continuous edge keeps its full width.
+    float side=dot(mean-c,tones);
+    float span=max(.008,dot(extremes,tones));
+    float outlier=smoothstep(.15,.56,abs(side)/span);
+    weight=mix(weight,.944,max(outlier*amount,0.));
+    // The opposite tips of two needles can land in the middle of
+    // four diagonal samples. Include a very small axial contribution.
+    vec3 axial=.25*(textureLod(lightMap,at+vec2(px.x,0.),0.).rgb+
+     textureLod(lightMap,at-vec2(px.x,0.),0.).rgb+
+     textureLod(lightMap,at+vec2(0.,px.y),0.).rgb+
+     textureLod(lightMap,at-vec2(0.,px.y),0.).rgb);
+    shoulder=mix(shoulder,axial,.31*amount);
+   #endif
    float exposure=.42+dot(c,tones);
    float backdrop=.42+dot(shoulder,tones);
    c=mix(c,shoulder,weight*exposure/mix(backdrop,exposure,weight));
@@ -450,9 +550,15 @@ void main(){
   if(prior.a>1.5&&(point.z< -8.47||point.z>2.89||point.x>9.08||point.x<-.13)){
    // Reduce the old contribution as the native-resolution samples
    // converge. Bound bright glints before blending across dark needles.
-   float hold=linger*(.443+.134*(4.-count));
+   // Spend the first exposure on continuity, then return to
+   // the four independent samples. No carried pixels on the fourth.
+   float hold=min(.87,linger*(.691+.104*(4.-count)));
    vec3 carried=min(prior.rgb,c*2.5+.12);
-   c=mix(c,carried,hold);
+   // The same radiance step has a very different visible effect
+   // on black bark and snow. Interpolate near a photographic midpoint.
+   vec3 y=vec3(.22,.68,.1);
+   float fresh=sqrt(.07+dot(c,y)),fromWalk=sqrt(.07+dot(carried,y));
+   c=mix(c,carried,hold*fresh/mix(fromWalk,fresh,hold));
   }else if(prior.a>0.)c=mix(c,entering,linger);
  }
  gl_FragColor=vec4(c,1.);

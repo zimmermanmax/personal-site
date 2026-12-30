@@ -7,6 +7,89 @@ const apertures=[
   box(4.19,-.1,-.42,5.63,2.88,.59)
 ];
 
+// A grove batch can span the entire property. Test contiguous ranges
+// after the spray expansion and preserve their exact order. The material
+// writes depth and blends the fractional needle coverage over the snow.
+function groveVisibility(exterior){
+  const view=new THREE.Frustum(),projection=new THREE.Matrix4();
+  const previous=new THREE.Matrix4(),updates=[];
+  exterior.updateWorldMatrix(true,true);
+  exterior.traverse(o=>{
+    if(!o.isMesh||!o.visible||Array.isArray(o.material)||o.material.transparent)return;
+    const g=o.geometry,point=g.attributes.position;
+    if(!point||point.itemSize!==3||point.isInterleavedBufferAttribute)return;
+    if(o.isInstancedMesh){
+      if(!g.attributes.sourcePart||!g.attributes.sprig||o.instanceColor)return;
+      // Only the immutable tree specimens share this batch. Keep the
+      // complete sphere for Three's sort and frustum check at every eye.
+      o.computeBoundingSphere();g.computeBoundingBox();
+      const a=o.instanceMatrix,source=a.array.slice(),m=new THREE.Matrix4();
+      a.setUsage(THREE.DynamicDrawUsage);
+      const boxes=Array.from({length:o.count},(_,i)=>{
+        m.fromArray(source,16*i).premultiply(o.matrixWorld);
+        return g.boundingBox.clone().applyMatrix4(m).expandByScalar(.014);
+      });
+      const kept=new Uint32Array(o.count);kept.fill(0xffffffff);
+      updates.push(()=>{
+        let n=0,changed=false;
+        for(let i=0;i<boxes.length;i++)if(view.intersectsBox(boxes[i])){
+          if(kept[n]!==i){
+            kept[n]=i;changed=true;
+            a.array.set(source.subarray(i*16,i*16+16),16*n);
+          }
+          n++;
+        }
+        if(changed)a.needsUpdate=true;
+        o.count=n;o.visible=n>0;
+      });
+      return;
+    }
+    const index=g.index?.array,n=index?index.length:point.count;
+    if(n<60000||!g.attributes.lightSample||!/^CARRIAGE_LANDSCAPE_BATCH_[0-9]+$/.test(o.name))return;
+    if(g.groups.length||g.drawRange.start!==0||g.drawRange.count<n)return;
+    const p=point.array,boxes=[],step=3*128;
+    for(let i=0;i<n;i+=step){
+      let x0=Infinity,y0=Infinity,z0=Infinity,x1=-Infinity,y1=-Infinity,z1=-Infinity;
+      for(let j=i,end=Math.min(i+step,n);j<end;j++){
+        const k=3*(index?index[j]:j),x=p[k],y=p[k+1],z=p[k+2];
+        x0=Math.min(x0,x);x1=Math.max(x1,x);
+        y0=Math.min(y0,y);y1=Math.max(y1,y);
+        z0=Math.min(z0,z);z1=Math.max(z1,z);
+      }
+      boxes.push(box(x0,y0,z0,x1,y1,z1).applyMatrix4(o.matrixWorld).expandByScalar(.014));
+    }
+    o.material=[o.material];
+    updates.push(()=>{
+      // Bridge short gaps. This submits a little harmless offscreen
+      // geometry in exchange for substantially fewer driver calls.
+      let start=-1,last=-1;
+      g.clearGroups();
+      for(let i=0;i<boxes.length;i++)if(view.intersectsBox(boxes[i])){
+        if(start<0)start=i;
+        else if(i-last>21){
+          g.addGroup(start*step,(last+1-start)*step,0);
+          start=i;
+        }
+        last=i;
+      }
+      if(start>=0)g.addGroup(start*step,Math.min((last+1)*step,n)-start*step,0);
+      o.visible=start>=0;
+    });
+  });
+  return (camera,clip)=>{
+    // Pane captures intentionally draw the room without the grove.
+    if(!exterior.visible||camera.userData.pane||previous.equals(clip))return;
+    previous.copy(clip);
+    // Include the outer subpixel offsets of the changing walk lens
+    // and the four still exposures, including portrait displays.
+    projection.copy(clip);
+    const e=projection.elements;
+    for(let i=0;i<16;i+=4){e[i]/=1.01;e[i+1]/=1.01;}
+    view.setFromProjectionMatrix(projection);
+    for(const update of updates)update();
+  };
+}
+
 // The full mesh stays in memory for selecting books. Reject only ranges
 // that are entirely outside the view, including their outermost bevels.
 export function createVisibility(room,exterior){
@@ -34,18 +117,20 @@ export function createVisibility(room,exterior){
       bounds.push(x0<=x1?box(x0,y0,z0,x1,y1,z1).expandByScalar(.014):null);
     }
     o.material=[o.material];o.frustumCulled=false;
-    clusters.push(()=>{
-      let first=-1;
+    clusters.push(bridge=>{
+      let first=-1,last=-1;
       g.clearGroups();
-      for(let i=0;i<=bounds.length;++i){
-        const inside=i!==bounds.length&&bounds[i]&&view.intersectsBox(bounds[i]);
-        if(inside&&first===-1)first=i;
-        else if(!inside&&first!==-1){
-          const end=Math.min(i*stride,g.index.count);
-          g.addGroup(first*stride,end-first*stride,0);first=-1;
+      for(let i=0;i<bounds.length;i++){
+        if(!bounds[i]||!view.intersectsBox(bounds[i]))continue;
+        if(first<0)first=i;
+        else if(i-last>bridge){
+          g.addGroup(first*stride,(last+1-first)*stride,0);
+          first=i;
         }
+        last=i;
       }
-      o.visible=g.groups.length!==0;
+      if(first>=0)g.addGroup(first*stride,Math.min((last+1)*stride,g.index.count)-first*stride,0);
+      o.visible=first>=0;
     });
   });
   // Draw opaque interior walls before the expensive foliage and water.
@@ -53,14 +138,19 @@ export function createVisibility(room,exterior){
     if(node.isMesh&&!node.material.transparent&&node.renderOrder===0)node.renderOrder=60;
     if(node.isGroup)node.renderOrder=2;
   });
+  const grove=groveVisibility(exterior);
   const previous=new THREE.Matrix4();
   return camera=>{
     camera.updateMatrixWorld();
     projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
     if(previous.equals(projection))return;
     previous.copy(projection);view.setFromProjectionMatrix(projection);
-    for(const crop of clusters)crop();
+    // Save driver calls by bridging at most four short gaps. Preserve
+    // the exact original submission ranges for reflection captures.
+    const bridge=camera.userData.pane?1:5;
+    for(const crop of clusters)crop(bridge);
     const p=camera.position;
     exterior.visible=p.z>-.25||p.x<.24||p.x>8.78||p.z< -8.14||apertures.some(b=>view.intersectsBox(b));
+    grove(camera,projection);
   };
 }

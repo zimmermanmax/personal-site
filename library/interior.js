@@ -762,7 +762,10 @@ void main(){
  if(k==6){
   float lampMetal=1.-smoothstep(.47,.728,length(deskL));
   float stand=locality*lineAt(-p.z,.36,1.97,.12)*lineAt(p.y,1.44,2.1,.12);
-  rgb*=mix(.781,1.62,lampMetal)*(1.-.684*stand);
+  float channel=(1.-smoothstep(.379,.494,p.x))*lineAt(-p.z,.34,1.96,.115)*lineAt(p.y,1.545,2.231,.072);
+  rgb*=mix(.781,1.31,lampMetal)*(1.-.684*stand)*mix(1.,.26,channel);
+  float shade=(1.-smoothstep(.207,.302,length(p.xz-vec2(3.151,-3.022))))*lineAt(p.y,.76,1.3,.15);
+  rgb*=1.+.422*shade;
  }
  if(k==32)rgb*=vec3(.92,1.071,1.31);
  if(k==36)rgb*=.664;
@@ -804,7 +807,25 @@ void main(){
   // Brass harp casts a small lip on the upper half of the desk shade.
   float hem=1.-smoothstep(1.242,1.268,p.y);
   float tableCut=mix(1.,.528+1.53*hem,studyShade);
-  rgb=rgb*.167+mix(vec3(1.,.486,.228),vec3(1.071,.446,.171),dusk)*transmit*tableCut*(1.747+.405*dusk);
+  // A linen reading shade transmits more towards the open crown.
+  // The heavier desk shade has a low, narrow area under the liner.
+  vec3 cloth=vec3(1.);
+  if(studyShade>.5){
+    float crown=smoothstep(1.343,1.424,p.y);
+    float lip=1.-smoothstep(1.202,1.265,p.y);
+    vec3 dark=mix(vec3(.53,.636,.62),vec3(.817,.929,1.003),crown);
+    cloth=mix(vec3(.921,1.112,1.193),dark,dusk)*(1.-.34*lip);
+  }else if(centre.x<3.5 && length(from)<.33){
+    float crown=smoothstep(1.107,1.221,p.y);
+    float hemFold=smoothstep(1.213,1.232,p.y);
+    vec3 broad=mix(vec3(.873,.95,.883),vec3(.714,.812,.704),dusk);
+    vec3 openEnd=mix(vec3(1.404,1.475,1.295),vec3(1.477,1.595,1.339),dusk);
+    cloth=mix(broad,openEnd,crown)*(1.-.44*hemFold);
+  }else if(p.x<.61&&p.z> -2.24&&p.y<2.47){
+    // The metal channel masks the upper face of the display strip.
+    cloth=mix(vec3(.331,.389,.433),vec3(.441,.49,.53),dusk);
+  }
+  rgb=rgb*.167+mix(vec3(1.,.486,.228),vec3(1.071,.446,.171),dusk)*transmit*tableCut*(1.747+.405*dusk)*cloth;
  }
  if(k==7)rgb+=col*.18*day;
  if(k==2&&p.y>.898&&p.y<1.014&&distance(p,vec3(3.7418,.9593,-3.9777))<.052){

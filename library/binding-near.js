@@ -1,3 +1,4 @@
+const correctedRows=new Set(["south-case-10-row-0","south-case-10-row-1","south-case-10-row-2","south-case-10-row-5","south-case-16-row-0","south-case-16-row-2","west-case-01-row-1","west-case-01-row-2","west-case-04-row-2","west-case-04-row-5","west-case-04-row-infill_lower","west-case-04-row-infill_upper","west-case-05-row-2","west-case-05-row-4","west-case-05-row-infill_lower","west-case-05-row-infill_upper","west-case-10-row-0","west-case-10-row-1","west-case-10-row-2","west-case-10-row-3","west-case-10-row-4","west-case-11-row-0","west-case-11-row-1","west-case-11-row-2","west-case-11-row-3","west-case-11-row-4","west-case-11-row-5","west-case-14-row-0","west-case-14-row-1","west-case-14-row-2","west-case-14-row-3","west-case-14-row-4","west-case-14-row-5","west-case-15-row-0","west-case-15-row-1","west-case-15-row-2","west-case-15-row-3","west-case-15-row-4","west-case-15-row-5"]);
 import { stampLight } from './book-light.js';
 // Nearby shelves exchange their distant folded strips for the detailed press.
 // At most three local sheets are resident. One batch covers an entire row,
@@ -86,7 +87,7 @@ export function nearPress(scene,shelves,spines,compact){
       if(loading.size>=(compact?1:2))return;
       if(active.has(key)||loading.has(key)||failed.has(key))continue;
       loading.add(key);
-      const task=loader.loadAsync('./assets/bindings-v29/'+key+'.webp?v=29').then(texture=>{
+      const task=loader.loadAsync('./assets/bindings-v29/'+key+'.webp?v='+(correctedRows.has(key)?35:29)).then(texture=>{
         if(dead||!wanted.includes(key)){texture.dispose();return;}
         texture.colorSpace=THREE.SRGBColorSpace;texture.anisotropy=compact?4:8;
         const item=printRow(shelves.get(key),texture);

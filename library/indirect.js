@@ -5,7 +5,7 @@ import * as THREE from 'three';
 // two lighting environments. No screen, camera or view selection inputs.
 export async function indirect(){
  try{
-  const r=await fetch('./assets/light34/indirect.bin');
+  const r=await fetch('./assets/light35/bounce132.bin');
   if(!r.ok)throw Error('No indirect light grid');
   const bytes=new Uint8Array(await r.arrayBuffer());
   const rgb=bytes[0]===31&&bytes[1]===139?new Uint8Array(await new Response(

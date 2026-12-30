@@ -55,13 +55,17 @@ vec4 readPane(vec2 uv,vec4 tile,vec4 pose,vec3 ray,float oldPulse){
   vec2 pad=min(at-bounds.xy,bounds.zw-at)/panePx;
   weight*=smoothstep(-.5,1.25,min(pad.x,pad.y));
  }
- vec3 rgb=textureLod(paneLightMap,clamp(at,bounds.xy,bounds.zw),0.).rgb;
+ // A ray through another opening has no reflected room geometry.
+ // Filter its coverage together with linear colour. The missing part
+ // will receive the directional room probe already sampled by the glass.
+ vec4 sampleLight=textureLod(paneLightMap,clamp(at,bounds.xy,bounds.zw),0.);
+ vec3 rgb=sampleLight.rgb;
  // Resolve the hearth light between captures. Restrict the change to
  // reflected points by the hearth so that tungsten fixtures stay steady.
  vec3 hit=vP+ray*(pose.w*t/max(.001,1.-t));
  float range=length((hit-vec3(.36,.45,-4.275))*vec3(.68,1.16,1.));
  rgb*=1.+2.15*(pulse-oldPulse)*(1.-smoothstep(.5,1.92,range));
- return vec4(rgb,weight);
+ return vec4(rgb,sampleLight.a)*weight;
 }
 vec3 glassView(vec3 e,vec3 p){
  int i;
@@ -78,11 +82,11 @@ vec3 glassView(vec3 e,vec3 p){
  vec3 ray=reflect(p-cameraPosition,n)/max(.04,dot(cameraPosition-p,n));
  vec4 tile=paneRegion[i];tile.y=blend.x;
  vec4 a=readPane(uv,tile,panePose[i],ray,blend.z);
- vec3 rgb=e+(a.rgb-e)*(fresh*a.a);
+ vec3 rgb=e+(a.rgb-e*a.a)*fresh;
  if(prior>.0001){
   tile.y=.5-tile.y;
   vec4 b=readPane(uv,tile,paneOldPose[i],ray,blend.w);
-  rgb+=(b.rgb-e)*(prior*b.a);
+  rgb+=(b.rgb-e*b.a)*prior;
  }
  return rgb;
 }
@@ -120,6 +124,15 @@ export function createPanes(renderer,scene,room,crop,weather,optics){
  for(const v of uniforms.paneBlend.value)v.set(0,0,0,0);
  if(!optics.hdr||matchMedia('(max-width:760px), (pointer:coarse)').matches||navigator.deviceMemory<=4)return ()=>{};
  const panels=planes.map(makePanel);
+ // Reserve the atlas alpha channel for scene coverage. In the primary
+ // camera the same effects record motion instead. Scope the alternate
+ // alpha blend to this capture, keeping all RGB blend factors intact.
+ const effects=new Set(),clearColor=new THREE.Color();
+ scene.traverse(o=>{
+  const m=o.material;
+  if(!m?.transparent||m.blending!==THREE.CustomBlending||m.blendSrcAlpha!==THREE.ZeroFactor)return;
+  if(m.blendDst===THREE.OneMinusSrcAlphaFactor||m.blendDst===THREE.OneFactor)effects.add(m);
+ });
  const glass=[];
  let pulse;
  room.traverse(o=>{
@@ -145,14 +158,25 @@ export function createPanes(renderer,scene,room,crop,weather,optics){
   cam.projectionMatrix.makePerspective(left*s,(left+w)*s,(bottom+h)*s,bottom*s,cam.near,cam.far);
   cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
   const oldTarget=renderer.getRenderTarget(),outside=weather.exterior.visible,visible=glass.map(o=>o.visible);
-  const row=1-q.row;
+  const row=1-q.row,sky=scene.background,clearAlpha=renderer.getClearAlpha?.();
+  const autoClear=renderer.autoClear;
+  renderer.getClearColor?.(clearColor);
+  const blends=[];
   atlas.viewport.set(q.x,row*height,q.nx,q.ny);
   atlas.scissor.copy(atlas.viewport);
   try{
    crop(cam);weather.exterior.visible=false;glass.forEach(o=>o.visible=false);
-   renderer.setRenderTarget(atlas);renderer.render(scene,cam);
+   for(const m of effects){
+    blends.push([m,m.blendSrcAlpha,m.blendDstAlpha]);
+    if(m.blendDst===THREE.OneFactor)m.blendDstAlpha=THREE.OneFactor;
+    else {m.blendSrcAlpha=THREE.OneFactor;m.blendDstAlpha=THREE.OneMinusSrcAlphaFactor;}
+   }
+   scene.background=null;renderer.autoClear=true;
+   renderer.setRenderTarget(atlas);renderer.setClearColor?.(0,0);renderer.render(scene,cam);
   }finally{
-   renderer.setRenderTarget(oldTarget);
+   scene.background=sky;renderer.autoClear=autoClear;
+   for(const [m,src,dst]of blends){m.blendSrcAlpha=src;m.blendDstAlpha=dst;}
+   renderer.setRenderTarget(oldTarget);renderer.setClearColor?.(clearColor,clearAlpha);
    glass.forEach((o,i)=>o.visible=visible[i]);
    crop(camera);weather.exterior.visible=outside;
   }
