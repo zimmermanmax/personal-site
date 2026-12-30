@@ -1,5 +1,9 @@
 import * as THREE from 'three';
 
+// The scene renderer sets this only for a single-exposure walk.
+// Still samples, reflection cameras and direct fallbacks keep their own optics.
+export const winterLens53={value:0};
+
 // One sky model for the horizon, air between the trees and mirrored light on
 // the pond. Outdoor lighting is independent of spotlights and lamps indoors.
 const atmosphere = /* glsl */`
@@ -157,6 +161,7 @@ const creek = /* glsl */`
 const parameters=/* glsl */`
   uniform vec3 diffuse;
   uniform sampler2D shootMask;
+  uniform float winterLens53;
   #ifdef TRANSPLANT
     varying float vRole;
   #endif
@@ -302,6 +307,15 @@ const surface=/* glsl */`
         // a narrow interval around the original mask's clipping point.
         float mid=.321-.191*aa;
         alpha*=smoothstep(mid-mix(.216,.089,aa),mid+mix(.222,.119,aa),mask);
+        // Integrate the tapered mask over one projected pixel. Evaluate
+        // derivatives before any discard. The original test below owns
+        // depth, so no sampled holes or surfaces are added or removed.
+        float gradientNeedle53=fwidth(mask);
+        float extent53=max(span.z,max(span.x,span.y));
+        float gateNeedle53=smoothstep(.024,.16,gradientNeedle53)*(1.-smoothstep(.028,.11,extent53));
+        #ifdef TRANSPLANT
+          if(vRole<1.5||vRole>4.5)gateNeedle53=0.;
+        #endif
 
         // At distance the mip can collapse a whole cluster to one
         // shade. Use projected area to preserve the spaces between
@@ -320,6 +334,21 @@ const surface=/* glsl */`
           }
         #endif
         if(alpha<.15)discard;
+        if(winterLens53>.5&&gateNeedle53>0.){
+         float lo53=mid-mix(.216,.089,aa);
+         float hi53=mid+mix(.222,.119,aa);
+         float slope53=gradientNeedle53/(hi53-lo53);
+         float u53=(mask-lo53)/(hi53-lo53);
+         // The primitive of smoothstep is x^3(1-x/2) inside its
+         // unit interval, then linear with slope one beyond it.
+         vec2 q53=u53+vec2(-.5,.5)*slope53;
+         vec2 p53=clamp(q53,0.,1.);
+         vec2 i53=p53*p53*p53*(1.-.5*p53)+max(q53-1.,vec2(0.));
+         float integrated53=clamp((i53.y-i53.x)/slope53,0.,1.)*fill.x*fill.y*fill.z;
+         integrated53*=1.+.59*(1.-integrated53);
+         integrated53*=1.-.31*smoothstep(.010,.055,invArea);
+         alpha=mix(alpha,integrated53,gateNeedle53);
+        }
         // A partly resolved spray writes depth before later needles.
         // Recover a fraction of the hidden needles in its thin edges,
         // preserving open gaps, solid stems and the close weave.
@@ -426,6 +455,7 @@ export function applySnowMaterial(material, uniforms, type) {
   }
   material.onBeforeCompile=shader=>{
     Object.assign(shader.uniforms,uniforms);
+    shader.uniforms.winterLens53=winterLens53;
     shader.vertexShader=features+vertexShader;
     shader.fragmentShader=fragment;
   };

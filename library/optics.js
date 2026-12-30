@@ -1,4 +1,5 @@
 import {display} from './develop.js';
+import {winterLens53} from './snow-material.js';
 import * as THREE from 'three';
 
 // One linear scene render. Shelf, fire, furniture and trees share depth and
@@ -1405,8 +1406,12 @@ function pipeline(renderer,scale,refine,traceable,motion,stop){
    follow.uniforms.previousJitter.value.copy(follow.uniforms.exposureShift.value);
    follow.uniforms.exposureShift.value.set(.5*(p[8]-x),.5*(p[9]-y));
   }else valid=false;
+  const previousLens53=winterLens53.value;
+  winterLens53.value=motion&&!still?1:0;
   try{renderer.render(scene,camera);}
-  finally{if(jitter){
+  finally{
+   winterLens53.value=previousLens53;
+   if(jitter){
    p[8]=x;p[9]=y;
    camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
   }}

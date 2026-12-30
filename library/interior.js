@@ -713,6 +713,12 @@ void main(){
   int bedCode50=int(vStyle.r*255.+.5);
   ashlar50=bedCode50==117||bedCode50==122||bedCode50==135;
  }
+ // The long grain follows the direction from clock to score card.
+ // The panel and square boundaries keep their original materials.
+ bool panel55=k==2&&p.y>.680&&p.y<.7512&&max(abs(p.x-2.65),abs(p.z+6.95))<.4502;
+ bool board55=panel55&&abs(vMatter.r-.12735)<.00090&&abs(vStyle.r-.4)<.0017&&axis>1.8;
+ bool check55=panel55&&p.y>.7488&&vMatter.r>.2&&max(abs(p.x-2.65),abs(p.z+6.95))<.2801;
+ if(board55||check55)axis=0.;
  vec2 xy=mapped(p,N);vec2 dx=dFdx(xy),dy=dFdy(xy);
  float footprint=max(length(dx),length(dy));float nearDetail=1.-smoothstep(.002,.022,footprint);
  float fine=(grain(floor(xy*1140.))-.5)*nearDetail;
@@ -860,6 +866,7 @@ void main(){
  }else if(k==1||k==2){
   vec2 uv=axis<.5?vec2(p.x,p.y+p.z):axis<1.5?vec2(p.y,p.x+p.z):vec2(p.z,p.x+p.y);
   uv*=k==1?vec2(.295,1.29):vec2(.485,1.82);uv+=vec2(seed,seed*3.45);
+  if(board55||check55)uv.x=mix(seed,uv.x,board55?.487:.71);
   vec3 grainTex=texture2D(oak,uv).rgb;
   vec3 relief=texture2D(oakNormal,uv).rgb*2.-1.;
   // Value noise has a different footprint across the timber than along
@@ -880,7 +887,17 @@ void main(){
   float latewood=sin(uv.y*365.+.65*pattern+1.42*wear);
   float filtered=1.-smoothstep(.5,2.85,fwidth(uv.y*365.));
   float contrast=k==1?.53:.672;
-  float tint=mix(k==1?.787:.68,g*mix(.74,1.09,seed),contrast);
+  // These men came from two blocks. Their encoded pigments already carry
+  // individual colour. Keep independent pore phase but reduce the second
+  // random dye variation that was being applied to every carved component.
+  bool spindle55=abs(vStyle.r-.321569)<.0017&&k==2&&p.y>.75126&&p.y<.879&&max(abs(p.x-2.65),abs(p.z+6.95))<.279;
+  float lot55=seed;
+  if(spindle55)lot55=.31+.172*seed;
+  if(check55)lot55=.309+.148*seed;
+  float tint=mix(k==1?.787:.68,g*mix(.74,1.09,lot55),contrast);
+  if(check55&&vMatter.r>.39)tint=mix(.764+.14*lot55,tint,.642);
+  // Mean zero grain about the measured linear stock colour of oak.png.
+  if(board55)tint=mix(.781,tint,.761);
   col*=tint*vec3(1.,1.027,.98)*(1.+.137*curl*nearDetail+.051*latewood*filtered);
   r=clamp(r+pattern*.094+.072*wear,.25,.75);
   // The end grain follows the cut instead of stretching the long fibres.
@@ -988,6 +1005,12 @@ void main(){
  // contact maps. Keep the casework, floors and wall materials untouched.
  bool tea=all(lessThan(abs(p-vec3(6.397,.56,-6.124)),vec3(.302,.0848,.219)));
  bool chess=all(lessThan(abs(p-vec3(2.65,.797,-6.95)),vec3(.46,.103,.46)));
+ // The turned pieces, the veneers and the clock have separate finishes.
+ // Coordinates refer to the 70 mm grid on the physical playing surface.
+ vec2 square55=abs(p.xz-vec2(2.65,-6.95));
+ bool set55=chess&&k==2&&p.y>.75126&&p.y<.879&&abs(vStyle.r-.321569)<.0017&&max(square55.x,square55.y)<.279;
+ bool grid55=chess&&k==2&&p.y>.74880&&p.y<.7512&&vMatter.r>.20&&max(square55.x,square55.y)<.2801;
+ bool clock55=chess&&p.y>.7517&&p.x<2.321&&p.x>2.227&&square55.y<.112;
  bool globe=all(lessThan(abs(p-vec3(3.75,.673,-5.2)),vec3(.427,.675,.427)));
  bool lampArea=all(lessThan(abs(p-vec3(4.73,1.12,-4.12)),vec3(.154,.38,.154)))||
                all(lessThan(abs(p-vec3(3.151,.977,-3.022)),vec3(.115,.344,.115)));
@@ -1086,6 +1109,30 @@ void main(){
    r=clamp(.519+.187*nap50,.32,.71);
    nudge+=vec3(nap50,-nap50,.47*nap50)*.058;
   }
+ }
+ if(set55){
+  // Above the turned foot, suppress the table's broad end-grain lift.
+  // The open crowns receive direct sky. Keep the board's warm local
+  // return under the skirt, even for the darker stained set.
+  float rise55=smoothstep(.757,.814,p.y);
+  float sky55=smoothstep(.689,.974,vAccess.r);
+  float stain55=step(vMatter.r,.275);
+  float open55=.49*rise55+.51*sky55;
+  vec3 absorb55=mix(vec3(.776,.748,.732),vec3(.722,.731,.74),stain55);
+  col*=mix(vec3(1.054,1.05,1.052)-.042*stain55,absorb55,open55);
+  // The four horse heads (B/G files on the back ranks) have deeper
+  // carved folds than the lathe-turned pieces. Keep their faces waxed,
+  // with warmer, weaker first-surface return on pale end grain.
+  if(abs(square55.x-.175)<.028&&abs(square55.y-.245)<.032&&p.y>.7805){
+   col*=mix(vec3(.887,.891,.904),vec3(1.137,1.134,1.109),stain55);
+  }
+  r=clamp(r+.031*rise55,.29,.47);
+ }else if(grid55){
+  // Keep the actual pigment of each square. The open pores of walnut
+  // have a warmer return than the closed, light maple veneer.
+  float maple55=step(.394,vMatter.r);
+  col*=mix(vec3(1.066,1.031,1.018),vec3(.901,.893,.891),maple55);
+  r+=.013+.013*maple55;
  }
  N=normalize(N+nudge);float nv=sat(dot(N,V)),edge=pow(1.-nv,4.);
  float ao=mix(.098,1.,smoothstep(.069,1.063,vAccess.x));
@@ -1504,6 +1551,47 @@ void main(){
   vec3 toward=bank;toward.z-=clamp(bank.z,-.375,.375);
   float polish=specular(N,V,toward,max(.418,r));
   specL+=vec3(1.,.716,.428)*(incident*falloff*mix(1.,.76,dusk))*(1.2400+0.6300*polish);
+ }
+ if(set55){
+  float stem55=smoothstep(.755,.783,p.y);
+  float coat55=step(vMatter.r,.275);
+  specL*=1.-(.13+.195*coat55)*stem55;
+  // Diffuse board return seen by the undersides of the mouldings.
+  float horizon55=max(.0,-receivingNormal.y);
+  diffuse+=col*vec3(.058,.041,.022)*horizon55*ao*day;
+ }else if(chess&&k==0&&abs(vStyle.r-.4)<.0017&&vMatter.r>.38&&p.y<.7513&&p.y>.7487){
+  // Narrow unpainted stringing surrounding the eight files.
+  diffuse*=vec3(1.11,1.22,1.244);
+ }else if(clock55&&k==6){
+  if(vStyle.g>.67){
+   // Brass bezel and plunger. Prefer the reflected wood to a white sky reflection.
+   specL*=vec3(.925,.91,.881);
+  }else if(abs(vStyle.r-.321569)<.0017&&vStyle.g>.25){
+   // Integrate the 0.5–1.2 mm dial ticks against the enamel as they
+   // become finer than the footprint. The original hands stay intact.
+   vec2 dial55=vec2((p.y-.8202)*1.022,abs(p.z+6.95)-.0517);
+   float outer55=smoothstep(.025,.032,length(dial55));
+   float pixel55=max(deskFootprint.z,deskFootprint.y*1.022);
+   float tick55=smoothstep(.00062,.00376,pixel55)*outer55;
+   diffuse+=light*ao*vec3(.074,.063,.043)*tick55;
+  }
+ }
+ // A close, rolled leather top over the seat's timber rail. The rail
+ // screens glancing sky while the turned seam exposes a thin cut edge.
+ if(k==4&&vUV.x<-.5&&abs(vStyle.r-.4)<.0017&&abs(p.x-2.65)<.308){
+  float leaf55=abs(p.z+6.95);
+  if(leaf55>.856&&leaf55<.978&&p.y>.51&&p.y<1.025){
+   float crown55=smoothstep(.975,1.015,p.y)*smoothstep(.62,.99,receivingNormal.y);
+   float open55=smoothstep(.65,.887,vAccess.x);
+   float roll55=crown55*(.39+.61*open55);
+   // Preserve the normal tuft valleys and studs lower on both backs.
+   float edge55=(1.-smoothstep(.62,.895,vAccess.r))*smoothstep(.929,1.013,p.y);
+   diffuse*=1.-.295*roll55+.171*edge55;
+   specL*=1.-.616*roll55;
+  }else if(leaf55>.475&&leaf55<.983&&p.y>.421&&p.y<.4522){
+   // Soft light scattered through the nap of the horizontal cushions.
+   diffuse*=1.+.042*smoothstep(.51,.986,receivingNormal.y);
+  }
  }
  float brassFactor=mix(1.,.72,smoothstep(.43,.91,metal));
  vec3 rgb=diffuse*(1.-metal*.69)+specL*spec*ao*(1.08-.66*r)*brassFactor;
@@ -1954,6 +2042,63 @@ function throwArc(x,y){
 // These evaluated seating panels have no UV layout. Mark just the
 // upholstery in the existing empty channel. Leave the other hides,
 // book bindings, desk inserts, coasters and textiles alone.
+// Four inside-out wooden carvings have irradiance from inside the stock.
+// Orient the indexed shells outward, retaining the original UVs and picks.
+// Ears, manes, eyes and turned plinths are separate outward components.
+function orientKnights55(geo,record){
+ if(record.id!==31)return;
+ if(record.area!=='chess'||record.n!==75518||record.z!==392592)throw Error('Unexpected carving layout');
+ const groups=[[10672,40080,48],[24724,118236,203],[35943,172068,13],[49995,250224,168]];
+ const a=geo.attributes,normal=a.normal.array,p=a.position.array,tri=geo.index.array;
+ const access=a.accessibility.array,warm=a.warmth.array,keys=a.keys.array,bounce=a.bounce.array;
+ const sky=a.fieldSky.array,lamp=a.fieldLamp.array;
+ // The shared, cosine-weighted 32 mm visibility integral. Two local heights
+ // each sample a 26-direction cube measured from surrounding turned stock.
+ const read=x=>Uint8Array.from(atob(x),s=>s.charCodeAt(0));
+ const carving=read('kJaceH6Ee3eEam+RPJGNNpBOZVZTX1JCRW5cYUo8PlBF+fv7///++/39/v///////////////////////v//////////2dvP4ebg6u/g7unc39P08eDr6OTu6/r6/fL29vr2+PL59v7+/v////7///////P39vj7+fz///7////////////+/v////n5+Pr5+vv9+f37+Pj2/Pv6+vn4/fn7+vn7//3///v9/P//////////////////////////////////////////////////////////////////////////////////////////9fX0+Pf39/f3+Pf8+/z+/P37+vr6+/7+/v37/f79/v37/LCypMPGvqzBwL/ExaaqlcW2vce7xb+owKW1m7a5pKK+u7bm6Obr7unt8+rx8u/t7vXz8vDw7vHw9vr18/j3+Pj59veakIHMvraysJ7LwP36/f39/fTl8uzq2OngtNHG6fbz5fGLlJttd3p7fYdqcIQ8fo83i0hZTlBUXUxPd2drTTxBVEf////////////////7/Pv7/vv////////////////////////b2dLj6uTs8eXw7N3c0ffy4+vm6u/q+v349vj4+Pb6+Pf49Pj1+//79/z8/v/+//7///7//////////////P/+////////+/n3/f38+/v3/Pz6/fb8/Pv9/f38/fn59fr9+/37+/37///////////////////////////////////////////////////////////////////////////////////////////6+/v4+fn6/Pv6/PX08vn39/b29/j3//7+/v7+/fz7/fz8rKmfw8O6qMG+wMXDsq2fvrnCwsDFxazBpbictbiZp7vCtujv6+nt6vLx8fDv7Oro9PHs7uzq8Oz5+fr19/f39/j19JCNf7mvpbK8ps/E+vL1/fv769Pi597v+PrL49/0/fvt9nITwow9J3JXnYj///////////7+//7+/v3+/Pz6+/n19vn09O3x4+j26vXy5+/s2+fhzN36+/b48PLo6////////v///v////////////39/f////7///////36/Pz+/v79//3//v/+//3+/f3++fz79fjs7v////z/+f30+////////////////////////////v///////////////v7////////+/4N4SIhqp4KRwpwv/in+hf+Pkf6R+/78//////////3//v7//////f3+///////////////N6+je9O/19Pz6zOHT6+P4+P39/fb7+/b8+/z8/Pz4/Pf++/z7+/37///////////////////////////8/f38/v7+/v////Ht8vP3+fv9/pa7tszA19He35nQotzCvuO2qOuk6PTo9+369vb8+Pr+/////////f5aTlB5apiItKb39v/9/////v+6ttvIwMjLt8P+/f////7/8Pnz8vn19Pb28fP/////////////////////////8fD09fP49/v5hoCvlo6VnXmJ3t3q4eHi4eHidV9UmoVzwKjm16PayP///sz++sP8/Mn8/v/N2Orc6vf3+//7/f////////z9/tnh5ZOht+fX4f75+vz+/v3//4lycjg1RlBqVPr//f////////7//+Pj7Obx5vjt+PL+////9fn8/v/////5+fv4/f3//f3////////////////////////3+Pf7/fz++/38vsW4yL3ApqO1wOnu7vD17/j39KLQxP369N2/24hnbjo1RVpyXv/////6/v/+/////+Lq7ufv6v3v+PL2/vr//v7////+///8/f38/fv7+/v///////////////////////////r4+/f49/7+/v2+xbXDv5+gs8Pv7PDs9/T48veYv772+/Lx0Ot9nP/////49+vp4dT////+/v////3+/v7++/n1//779//////////+/////31zmrb7/v///P/////////W5N/n8/z39vv+/vz///////////z9/v7s8fb7ncvV3+rz9fj6/P1AXv//19/+9vn7//////P2p7zn63+wvYd67P3///////v///38/+3n//7///3/79LDzf+46/P+///7z3vf/u7xpvz97P////////////n7//7/9+3//////+3s///9+fz////38v39/P3//v///////v////b////////+///n//z////+/////f/+//////3+//7w///+/e7v+fr+t9fh4Oq3xtifeujg5cz+/v/9+//////////+///4+/z+/P348c7d6uvr9Ni5+f7//svH/s3E/P/HxvfK/tH/+f3+////////7f/+///9/v3///////////////////v+/e38o+7SvtrHvKLn5/rB1O/D4JGnkbhhdGKE3uHr4OHr4enh4eHq3eHd539+pJaKqpe6lp2Wu4CNgKL6+/v4+fv4+fX39fbx8/Hz//////////////////////7/////////////////////8/L49vP59vz09fT78fPz+e/w/vj+///////+//7/urvTy8Pcy+bJysjhtcC00//+///////////5/vf7tracmaeMmXt5iHtgXGtdRf799f/////7//////3///7+/P7//v/9/f/9//38//z/+/v++/72+vb08/fz8O717fXo8uXt5O3t4qDm6PPXtdng7Mu5zdPfu5f79vv2+Pbw9vDz7+bv5u3o2+ja//////7+//79/v79/P//////////////////////////////////////////////+/36/P3+//7////////+/f/9///+9/7+//z7/v3+/Pb+/fz2/v/+/vv++/n2/PXw7fXu/fz6+/3+9fj7+v7x4vT36dX////////////////////9//3////////////////9/f3//////////////////v7/////////////////////////FHkbKj+dRF5yyXXOjdme5Z7l//0v/v7//4T///7+///9/v///vz+/P////////////////////////77/v7//////////////////////////////////+zU5+3y4PL19/T49Pr4/fr9+OHdze/v59v09vL5+/37/f789/r8/fr8/f76/vr8+vz5/Pf8+/X+//z8+f7//P38//r8+v3///////////7///79//3//////////////////////////vz+/v79/v7+/v7///7/7e3y6Nv08fbx5/j3+fbv/Pv69bubusDLybnQttix2LPdquOm5aHRypri7t/T7fLm4PT37Oj2+fPz5fr++PTp/P76+f3//fr+///9/////f////z//P/1/vP+83mf6Yl1XHTLqJtDo8O3G4Dr3+Lr3efd/f379PTl49L4/fjx5+zr7PTP0cTe0vn57uDu9tDaz9bCvr7KsLGQopag9fby+Pb39/f39/T09/fz+Pf39/Dy8PL06+zs7e7y9Onq6Ovy7/Pv8fPv7+zt7/Hu8MPDwMPDw8WapKKluKe1qKbBpcKixsLDxsfFxcfAl72wwre4x8PExcbBwbG0xsSqtL37+vr7+v38/Pz5/P7+/f79/v7++Pr4+vf29vj3+ff2+PT39vf6+fr5+vz9/Pr5+/v7+v/////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////9+fv5+fv9+/39+/v7+/v5+/v6/Pz8/Pv7/f39/fv4+/38+/z9/P39+/v8/f36+Pf8///////////+//7//////v////////////////7+/v7///7///////z+/Pr/////+f32+fPw8fHy8fb07/j4+/bv/fr5/e/x6+bo7Oru7eHa6N7m8vLu8O7x4PHo6t/m4Ob///////////7//v///////////////v///////v7+/Pz8+v////////////////////9VX1dYYF9mNjw7R0RlZ28/OElXUVBPT0RcW2ZXYD08Qk5CP2hbaVttfXxwd3aUiJKG5dvj4dnazPj4+PH009PD7vPr4uru7u703+XQ6tf9+/rv+PvP3c/bxq2xwLzCjJyWpPbx9PHy8/X49vX39vj39Pn5+fry9fL18e/v7vDx8+/t7u3w8fLw8u708/Xu7ejr6Om7wrrCwL/Al6CopLKdtKCjwKHBp8W/vMPGw7/Ev5+turK1wsXFxci/w7S3xsqxuL/7+vr8+vv6/fz8/f37+fv5+/79/v76+/r7/Pr6+Pv5/Pz9+/r7+/j5+Pn39/b49/f19/b3///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////9+/37+/39//79+v3//f36//39/f39/f35+fn5+/v9+Pj4+P38/fz7/f37+fn6+fj5//////////78/vz////////+//////7//////fv7+Pr6///////////////////+///++fLy8vLy8vT28fb2+vbv+vj6+O7y7ejo5+vu8Nzb5eDi8PLq8Ort4+3q6Nvj3uL////////////////////+//////////////////////////////3//f3///////v+/PpRW1lTXFZjNTs8RERZW2k8OkJPU1BQTkVnZ3FfZj09SllIQGhfal9xd3ZsfXqVh46F////3vCAuci37+j+/v/////x+Pz++7bO9PXr+cr7xFD6//9U0vfh9+DA47SMe17p3+jt4O3q4ebem3qgupS8v5inhvv6/Pn4+vf18/H///////////////////////////nz+fr2+vr1+PL27//+//7VttbeyOHiyNK6///////4nLWefJh9XXdAWf7////3+/X69/Sg7eHaz+3m2cv9+fTt///////+//7///////////n9+/7+/P/////+/v7+/f37+Ovh//3//vr++/f//////f///v3///+R/pD//v6fw4WoinB+/3qJ/4eQ/o/9/v////7/////////9fn8/9Tg1uLu4/b2+/39/v79+Pz3+/z5/fz5/P////3////////////+//7///Lt8vf09/j8zNvm65/Qpb7e5aDv6PLn7vjv9fr3/P////9Oc0hri2qGqp7F7v3l++HR++7PuKqF8Pj3+O7s7urx9ezvvUuHv8TCtq68m8Km/Pz+/vj3+PP6+/n7////////////////////////////////+/v7+f39+v37+/36/////////v7//P/5+PP2/e3m6try6ura/////////vz/////TzZnQ1NaNz5qf3mX6/jT7Ork/frLqryE9/n5+fHv8+3y8O7ouYNOvsLEsqa9kcGs+/37/fv5/Pz4+Pj0////////////////////////////////+fv8+Pr5+vn9/fn6//7/////+/f////++fX4++vm59vw6OTa/////////////f/7TjZaPVhmNkFpeoCY'),light=read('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');
+ const value=new Float32Array(20);
+ if(carving.length!==4284||light.length!==4320||!(normal instanceof Int8Array))throw Error('Carving source changed');
+ for(let g=0;g<4;g++){
+  const [first,start,seed]=groups[g];
+  for(let i=start;i<start+25704;i+=3){
+   const v=tri[i+2];tri[i+2]=tri[i+1];tri[i+1]=v;
+  }
+  for(let j=0;j<4284;j++){
+   const i=first+j,t=i*3,w=i*4;
+   if(a.finish.array[w+3]!==seed||a.pigment.array[w+3]!==2)throw Error('Carved component mismatch');
+   const nx=normal[t]=-normal[t],ny=normal[t+1]=-normal[t+1],nz=normal[t+2]=-normal[t+2];
+   const s=Math.max(1,Math.abs(nx),Math.abs(ny),Math.abs(nz));
+   const x=nx/s+1,y=ny/s+1,z=nz/s+1;
+   const u=Math.min(1,x|0),v=Math.min(1,y|0),b=Math.min(1,z|0);
+   const dx=x-u,dy=y-v,dz=z-b;
+   const k=g*54+u+3*v+9*b;
+   const h=Math.max(0,Math.min(1,(p[t+1]-.794)/.050));
+   const open=carving[j]/255;
+   value.fill(0);
+   for(let d=0;d<8;d++){
+    const q=(d&1?dx:1-dx)*(d&2?dy:1-dy)*(d&4?dz:1-dz);
+    if(q===0)continue;
+    const bin=20*(k+(d&1)+(d&2?3:0)+(d&4?9:0));
+    for(let l=0;l<20;l++){
+     const a=light[bin+l];value[l]+=q*(a+h*(light[bin+540+l]-a));
+    }
+   }
+   const short=.43+.57*open,window=.21+.79*open,blur=.72+.28*open;
+   access[w]=Math.round(short*value[0]);
+   for(let l=1;l<4;l++)access[w+l]=Math.round(window*value[l]);
+   warm[i]=Math.round(window*value[4]);
+   keys[i*2]=16*Math.round(window*value[5])+Math.round(window*value[6]);
+   keys[i*2+1]=16*Math.round(window*value[7])+Math.round(window*value[8]);
+   for(let l=0;l<3;l++)bounce[t+l]=Math.round(blur*value[l+9]);
+   if(sky[w+3]!==255){
+    for(let l=0;l<4;l++){
+     sky[w+l]=Math.round((l===3?Math.sqrt(window):blur)*value[l+12]);
+     lamp[w+l]=Math.round(blur*value[l+16]);
+    }
+   }
+  }
+ }
+}
 function seatingFinish(geo,record){
  if(record.tex!=='body')return;
  const seating=/^(?:seat[01]0|study10|chess|north(?:0[12]|1[12]|2[12]))$/.test(record.area);
@@ -2143,6 +2288,7 @@ export async function loadInterior(meta,manifest,rig,progress){
    geo.setAttribute('fieldLamp',new THREE.BufferAttribute(lampField,4,true));
    first+=record.n;
    geo.setAttribute('keys',new THREE.BufferAttribute(keys,2));
+   orientKnights55(geo,record);
    // The engraved strips are between 0.06 and 0.17 mm above this
    // particular desktop. Their footprint now follows its shaded surface.
    if(record.id===11&&record.n===89555&&record.z===407691&&record.area==='desktop'){

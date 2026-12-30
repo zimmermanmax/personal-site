@@ -12,12 +12,15 @@ const rows=new Map(Object.keys(BOOK_BOUNCE).map((id,i)=>[id,i]));
 // disagree, and so no extra texture unit or network request is needed.
 const rays=Uint8Array.from(atob(BOOK_INCIDENCE),c=>c.charCodeAt(0));
 const fill=atob(BOOK_FILL);
+// One stock coefficient per binding. Both exposures use the same
+// material. Store it in the otherwise empty alpha of the diffuse slots.
+const nap55=atob('0dHRU1PR0VPR0dHR0dHR0dHR0dHR0dHRhtHR0dHR0dHR0YbR0dHR0dHR0dHR0dFT0dHR0dE6U9HRhjrR0dFT0dHR0dFTOtHR0dE6OtHROtHR0dHR0YbRU9HRU9HRU9HR0dHR0dHR0TrR0dHR0YbRhtGG0dHROtHR0dHR0VM60dHR0dHR0VPR0dHRhtHR0dHR0dHR0dHR0dHR0dHR0dE6U9HR0YbR0dHR0TrR0TrR0dHR0TrR0dHROtFT0VPR0dHR0TrR0dFT0dHR0YbR0dHR0dHR0dHRhtHR0VPR0dE60TrRU4bR0dHR0dHR0dHRhtE60dHR0dHR0dHR0dHR0dHR0dE60dHR0dHROtE60dHR0dHR0dHR0dE6OtHR0dE60dE6OobR0dHROjrRU9GGhtHR0dHR0dHR0dGG0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dFT0dHR0dE60TrR0dHR0dHROtHR0TpTOtHR0dFT0dHR0TrRU9HR0dHR0dHR0dHR0dHR0dHR0dHR0dE60dE60dHR0dHR0dHR0dHROlPR0dHR0dHRUzrR0dHR0dHR0To60dHR0dHR0dHR0dFT0dHR0dHR0dHR0dHROtHROjrR0TrR0dHR0dHR0VNT0dHR0dHR0VPR0dHR0dHR0dHR0dHR0dHR0dHR0dFT0dHR0dHROtHR0VM60dHR0dHR0dHR0dHR0dHR0dFT0dHR0dHR0dGGhtHRU9HROtHR0dHR0dHR0dHR0dFT0dHROtHRU4ZT0dHR0dE60dHR0dHR0dHRU9HR0dHR0dHR0dHROtHR0dHR0dHROobR0dHR0TrR0dHR0dHR0dHR0VPR0VPROtHR0dHRU9FT0dHR0dHR0dHR0dHR0dHRU1PR0dHR0YY60dHR0dHR0dHR0dHR0dE60dHR0VPR0dHR0dHR0dHR0dHR0dGG0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dFT0dE6htHRU9HR0dHR0dHR0dHR0dHR0VPR0TrROtHR0YbR0dHRU9HR0dHR0dHR0dHR0dHR0dHR0dE60dHR0dHR0TrR0dFT0dHR0dFT0dGG0VPRU9E60dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dE60dHR0dHR0dHR0dHRU1M60dHR0dHRU9HR0VPR0dHRU9HR0dHR0dHR0dHR0dHRUzrR0dHR0dHR0dHR0dHRU9HR0YbR0TrR0dHR0dHR0VNT0dHR0dHR0dHR0dHR0TrR0dE60VNT0dHR0VM6OtHR0VPR0YbR0dHR0VPROg==');
 const bytes=new Uint8Array(rows.size*21*4);
 for(let i=0,n=0;i<rows.size;i++){
   let start=i*84;
   bytes.set(rays.subarray(i*28,i*28+28),start);
   for(let j=start+28;j<start+84;j+=4){
-    bytes[j]=fill.charCodeAt(n++);bytes[j+1]=fill.charCodeAt(n++);bytes[j+2]=fill.charCodeAt(n++);bytes[j+3]=255;
+    bytes[j]=fill.charCodeAt(n++);bytes[j+1]=fill.charCodeAt(n++);bytes[j+2]=fill.charCodeAt(n++);bytes[j+3]=nap55.charCodeAt(i);
   }
 }
 const field=new THREE.DataTexture(bytes,21,rows.size);
@@ -151,14 +154,14 @@ float stripIrradiance(vec3 L, vec3 N, vec2 aim, float span){
   return receive*beam*arc/(.028+r2);
 }
 uniform sampler2D bindingDirect;
-vec3 bindingFill(float ordinate,float hour){
+vec4 bindingFill(float ordinate,float hour){
   vec2 dayCoord=vec2((ordinate+7.5)/21.,vBookPoint.w);
   vec2 darkCoord=vec2((ordinate+14.5)/21.,vBookPoint.w);
-  vec3 fill;
-  if(hour<.0001)fill=texture2D(bindingDirect,dayCoord).rgb;
-  else if(hour>.9999)fill=texture2D(bindingDirect,darkCoord).rgb;
-  else fill=mix(texture2D(bindingDirect,dayCoord).rgb,texture2D(bindingDirect,darkCoord).rgb,hour);
-  return exp2((fill-128./255.)*(255./82.));
+  vec4 fill;
+  if(hour<.0001)fill=texture2D(bindingDirect,dayCoord);
+  else if(hour>.9999)fill=texture2D(bindingDirect,darkCoord);
+  else fill=mix(texture2D(bindingDirect,dayCoord),texture2D(bindingDirect,darkCoord),hour);
+  return vec4(exp2((fill.rgb-128./255.)*(255./82.)),fill.a);
 }
 `;
 
@@ -233,7 +236,7 @@ export function finishLighting(shader,hour,held,pressed,frame){
         float skyMask=1.-(1.-transmission.y)*mix(.54,.16,bindingHour);
         outgoingLight*=.86*skyMask*transmission.x;
         gain=.74*vBookLight.rgb;
-        exposure=bindingFill(0.,bindingHour);
+        exposure=bindingFill(0.,bindingHour).rgb;
       }else{
         bool west=vBookLight.w>0.;
         float base=abs(vBookLight.w);
@@ -258,14 +261,15 @@ export function finishLighting(shader,hour,held,pressed,frame){
         vec4 direct=texture2D(bindingDirect,vec2((ordinate+.5)/21.,vBookPoint.w))*vec4(1.10,.32,.36,.07);
         // Both diffuse returns and practical lights cross the shelf lip.
         // Foil glints and parallax-correct room reflections remain independent.
-        exposure=mix(vec3(1.),bindingFill(ordinate,bindingHour),.58+.42*facing);
+        vec4 measured55=bindingFill(ordinate,bindingHour);
+        exposure=mix(vec3(1.),measured55.rgb,.58+.42*facing);
         // On paper and cloth a portion of the window light spreads
         // along the fibres. Divert it from the broad face to the fold.
         float eye53=clamp(dot(bookN,viewRay),0.,1.);
         float angle53=1.-smoothstep(.27,.817,eye53);
         float nap53=smoothstep(.24,.9,material.roughness);
         float shoulder53=angle53*(.41+.59*reveal)*(.52+.48*nap53);
-        float haze53=.209*shoulder53*(1.-bindingHour);
+        float haze53=(measured55.a*.255)*shoulder53*(1.-bindingHour);
         float face53=mix(.037,.019,bindingHour)*smoothstep(.65,.965,eye53);
         float body53=clamp(.9*visibility,0.,1.)*facing;
         exposure*=1.+1.0*body53*(vec3(.862,.985,1.08)*haze53-vec3(face53));
