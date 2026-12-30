@@ -266,7 +266,10 @@ const surface=/* glsl */`
           // a turn in one pixel marks an unresolved twig or grazing rim.
           // Keep some opacity even on the thinnest side of the cylinder.
           float turn=length(vec2(dFdx(vCoordinates.x),dFdy(vCoordinates.x)));
-          alpha=1.-.53*smoothstep(.179,.78,turn);
+          // A turn around a cylindrical twig is pi projected diameters.
+          // Integrate its width with a 0.60 pixel footprint in quadrature.
+          // Keep the opaque interior and the smallest visible filaments.
+          alpha=max(.47,inversesqrt(1.+3.5721*max(0.,turn*turn-.0025)));
           n=bump;
         #endif
         float rim=smoothstep(.29,.77,normalize(vNorm).y+.39*(moisture-.5));
@@ -312,7 +315,8 @@ const surface=/* glsl */`
             // No bark UVs on these specimens. The rate of change of
             // the three edge coordinates bounds the narrowest altitude.
             float rate=max(span.z,max(span.x,span.y));
-            alpha=1.-.52*smoothstep(.77,2.47,rate);
+            // Here the measured width is already in screen pixels.
+            alpha=max(.48,inversesqrt(1.+.3481*max(0.,rate*rate-.0256)));
           }
         #endif
         if(alpha<.15)discard;
@@ -323,7 +327,13 @@ const surface=/* glsl */`
         #ifdef TRANSPLANT
           if(vRole>1.5&&vRole<4.5)
         #endif
-        alpha+=.25*unresolved*(1.-alpha)*(1.-smoothstep(.15,.71,alpha));
+          {
+            // The depth pass hides a second needle behind the first.
+            // Recover more of that overlap at the rib. Leave actual holes,
+            // resolved needles and the settled snow on top untouched.
+            float ribArea=smoothstep(.57,1.,fill.x*fill.y*fill.z);
+            alpha+=(.25+.14*ribArea)*unresolved*(1.-alpha)*(1.-smoothstep(.15,.71,alpha));
+          }
       #endif
       #ifdef EVERGREEN
         float tip=1.-smoothstep(.75,1.,y);

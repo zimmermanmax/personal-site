@@ -480,6 +480,34 @@ vec3 plankLight(vec3 c,vec3 direct,float depth){
   keep*=woodland?mix(.911,.495,smoothstep(10.,50.,motion)):mix(.742,.373,smoothstep(1.,54.,motion));
   keep=min(woodland?.932:.86,keep*(.974+.42*offCentre));
   keep*=(1.-.08*uncertain)*(1.-smoothstep(64.,145.,motion));
+  // With a fixed eye, neighbouring layers have exactly the same
+  // motion. Resolve a narrow edge of reflected sky, wood or lettering
+  // against its earlier coverage, with no further samples on a walk.
+  if(history.y>.5&&!woodland){
+   const vec3 Y=vec3(.2126,.7152,.0722);
+   float contrast=dot(hi-lo,Y);
+   float transition=smoothstep(.038,.36,contrast/(.025+dot(hi+lo,Y)));
+   vec2 t=uv+previousJitter;
+   vec2 dp=1./vec2(textureSize(previousMap,0));
+   vec2 f=fract(t/dp-.5);
+   vec2 variance=f*(1.-f);
+   float across=dot(variance,vec2(1.));
+   float reserve=1.-smoothstep(17.,62.,motion);
+   float span=transition*reserve;
+
+   float steady=0.853*history.x*(1.-0.317*across);
+   keep=mix(keep,max(keep,steady),span);
+   if(span>.02&&across>.012){
+    vec3 l=textureLod(previousMap,t-vec2(dp.x,0.),0.).rgb;
+    vec3 r=textureLod(previousMap,t+vec2(dp.x,0.),0.).rgb;
+    vec3 b0=textureLod(previousMap,t-vec2(0.,dp.y),0.).rgb;
+    vec3 a0=textureLod(previousMap,t+vec2(0.,dp.y),0.).rgb;
+    vec3 bend=variance.x*(past.rgb-.5*(l+r))+variance.y*(past.rgb-.5*(b0+a0));
+    vec3 low=min(past.rgb,min(min(l,r),min(b0,a0)));
+    vec3 high=max(past.rgb,max(max(l,r),max(b0,a0)));
+    old=clamp(clamp(past.rgb+1.31*span*bend,low,high),lo-pad,hi+pad);
+   }
+  }
   return mix(c,old,keep);
  }
 #endif

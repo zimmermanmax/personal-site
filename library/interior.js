@@ -194,6 +194,107 @@ ${reflectedLight}
 ${panesGLSL}
 ${lensCode}
 
+// The rolled arms turn through every orientation. Blend surface slopes,
+// keeping the projection weights continuous and their variance bounded.
+// The authored long axis stretches the grain slightly along the panel.
+vec3 panelSlope(vec3 p,vec3 N,float axis,float seed,vec3 px,vec3 py){
+ vec3 along=axis<.5?vec3(1.,0.,0.):axis<1.5?vec3(0.,1.,0.):vec3(0.,0.,1.);
+ vec3 pitch=vec3(.72)-.17*along;
+ vec3 q=p*pitch+seed,dx=px*pitch,dy=py*pitch;
+ vec3 w=N*N;w*=w;w*=inversesqrt(dot(w,w));
+ vec2 yz=textureGrad(hideNormal,q.yz,dx.yz,dy.yz).xy*2.-1.;
+ vec2 xz=textureGrad(hideNormal,q.xz,dx.xz,dy.xz).xy*2.-1.;
+ vec2 xy=textureGrad(hideNormal,q.xy,dx.xy,dy.xy).xy*2.-1.;
+ vec3 slope=w.x*vec3(0.,yz)+w.y*vec3(xz.x,0.,xz.y)+w.z*vec3(xy,0.);
+ slope*=pitch*1.514;
+ return slope-N*dot(N,slope);
+}
+// Stripe meshes and hems share a continuous length coordinate measured
+// over the rolled arm. Filter the twisted yarn before the Nyquist limit.
+// Keep the coarser pile in the existing mipmapped fabric texture.
+void wovenDrop(vec2 uv,vec3 N,float rough,inout vec3 col,inout vec3 nudge,inout float r){
+ vec2 turns=vec2(362.,419.)*uv;
+ vec2 pixel=max(abs(dFdx(turns)),abs(dFdy(turns)));
+ float strand=1.-smoothstep(.22,.54,max(pixel.x,pixel.y));
+ vec2 twist=sin(6.2831853*turns);
+ float yarn=twist.x*twist.y*strand;
+ float pile=texture2D(cloth,uv*.532).r-.26887;
+ float fuzz=(marble(uv*540.)-.5)*(1.-smoothstep(.68,1.79,540.*max(pixel.x/362.,pixel.y/419.)));
+ col*=1.024+3.25*pile+.084*yarn+.232*fuzz;
+ vec3 warp=vec3(N.y,-N.x,0.);
+ nudge=.047*strand*(twist.y*warp+twist.x*cross(N,warp));
+ r=clamp(mix(.865,rough,.56)-.026*yarn-.95*pile,.73,.92);
+}
+// Follow the plant's own surface coordinates. In addition to the genus,
+// each thin West blade carries its age from the original growth study.
+bool stoneware41(){
+ int code=int(vStyle.r*255.+.5);
+ return code==102||code==79||(code==117&&vMatter.r>.30);
+}
+void shelfSurface41(vec3 p,vec3 N,inout vec3 col,inout float rough,out vec3 relief){
+ vec3 dx=dFdx(p),dy=dFdy(p);
+ float px=max(length(dx),length(dy));
+ float closeDetail=1.-smoothstep(.0011,.0056,px);
+ float broadDetail=1.-smoothstep(.0048,.016,px);
+ vec2 surface=p.xy+vec2(.391,-.64)*p.z;
+ float height=0.;
+ if(vUV.x>.25){
+  int code=int(vStyle.r*255.+.5);
+  bool fern=code==124||code>=135;
+  bool west=code==94||code==124;
+  float growth=floor(.5*vUV.x);
+  float u=clamp(vUV.x-(growth*2.+.5),0.,1.);
+  float v=abs(vUV.y),age=growth/255.;
+  vec2 span=fwidth(vUV);
+  float mottling=(marble(surface*(fern?64.:49.))-.5)*broadDetail;
+  float life=(.5+.65*mottling)*.60+age*.40;
+  vec3 deep=fern?vec3(.0185,.063,.0222):vec3(.0086,.0482,.0168);
+  vec3 medium=fern?vec3(.0666,.1812,.0319):vec3(.0395,.1651,.0331);
+  vec3 young=fern?vec3(.2542,.4452,.0762):vec3(.2195,.3813,.0612);
+  vec3 blade=mix(deep,medium,sat((life-.19)/.30));
+  blade=mix(blade,young,sat((life-.49)/.35));
+  if(!fern){
+   float veinage=.50+.52*(marble(surface*112.)-.50)+age*.126;
+   float speckle=smoothstep(.673,.745,veinage);
+   blade=mix(blade,vec3(.6172,.6308,.1529),.69*speckle*closeDetail);
+  }
+  // Broaden the vein by the blade's projected footprint before it
+  // becomes subpixel. Let the broad pigment take over at shelf scale.
+  float midWidth=fern?.071:.036;
+  float width=midWidth+.54*span.y;
+  float mid=.65*(1.-smoothstep(.004,width,v))*(midWidth/width);
+  float phase=(u-(fern?.308:.196)*pow(v,1.38))*(fern?14.13717:21.04867);
+  float spread=(fern?14.13717:21.04867)*(span.x+.29*span.y);
+  float arc=abs(sin(phase)),gate=1.-smoothstep(.19,1.54,spread);
+  float line=.25*(1.-smoothstep(.007,.14+.44*spread,arc))*gate/(1.+2.3*spread);
+  float ribs=max(mid*(1.-smoothstep(.18,.86,span.y)),line);
+  vec3 vein=fern?vec3(.4072,.5647,.1384):vec3(.4508,.5149,.1413);
+  col=mix(mix(col,blade,west?.88:.38),vein,ribs);
+  // The thin wax coat breaks up into very fine relief at arm's length.
+  float minute=(marble(surface*1470.)-.5)*(1.-smoothstep(.00012,.00049,px));
+  height=(.34*minute+ribs)*(fern?.000034:.000078);
+  rough=clamp(rough+.04*minute-.027*ribs+.024*mottling,.318,.618);
+ }else if(stoneware41()){
+  // The glazed clay and the unglazed foot share a material ID with
+  // the plant. Only the thrown, glazed body has this second reflection.
+  float wash=(marble(surface*57.)-.5)*broadDetail;
+  float fleck=marble(surface*813.);
+  float detail=1.-smoothstep(.00027,.00088,px);
+  col*=1.+.67*wash;
+  col=mix(col,vec3(.1022,.0369,.0144),.30*smoothstep(.763,.923,fleck)*detail);
+  rough=clamp(.302-.125*wash+.03*(fleck-.5)*detail,.236,.375);
+  height=.000024*fleck*detail;
+ }else{
+  // Matte clay, wet peat, pieces of bark, perlite and the plant stems.
+  float grainScale=rough>.65?193.:112.;
+  col*=1.+(marble(surface*grainScale)-.5)*closeDetail*(rough>.65?.36:.1);
+ }
+ vec3 right=cross(dy,N),up=cross(N,dx);
+ float jac=dot(dx,right);
+ vec3 slope=(right*dFdx(height)+up*dFdy(height))*(sign(jac)/max(1.e-12,abs(jac)));
+ relief=-slope*inversesqrt(1.+30.*dot(slope,slope));
+}
+
 void ballFinish(vec3 p,vec2 uv,float footprint,inout vec3 col,inout vec3 N,inout float r){
     vec2 du=dFdx(uv),dv=dFdy(uv);
     vec3 dx=dFdx(p),dy=dFdy(p);
@@ -237,6 +338,33 @@ ${surveyCode}
 float specular(vec3 N,vec3 V,vec3 L,float rough){
  float p=2./max(.0038,rough*rough)-2.;
  return pow(max(0.,dot(N,normalize(V+normalize(L)))),max(p,1.0))*(p+2.)*.035;
+}
+// The probe grid cannot see the 18 mm feet of the chessmen. Integrate
+// the stem and foot on the board's own ray, before the screen return.
+// Fade to zero on a change of file or rank and at grazing incidence.
+vec2 turnedBand(vec2 p,vec2 d,float invY,float invD,vec4 band,float penumbra,float spread){
+ vec2 t=(band.xy+vec2(.0005))*invY;
+ vec2 q=p+d*(.5*(t.x+t.y));
+ bool back=abs(q.y)>.21;
+ vec2 centre=vec2(clamp((floor(q.x/.07)+.5)*.07,-.245,.245),sign(q.y)*(back?.245:.175));
+ vec2 delta=centre-p;
+ float u=clamp(dot(delta,d)*invD,t.x,t.y);
+ float radius=back?band.w:band.z;
+ float blur=penumbra+u*spread;
+ float f=1.-smoothstep(radius-blur,radius+blur,length(delta-u*d));
+ f*=radius*radius/(radius*radius+.6*blur*blur);
+ vec2 edge=abs(q-centre);
+ f*=1.-smoothstep(.026,.035,max(edge.x,edge.y));
+ return q.y<0.?vec2(f,0.):vec2(0.,f);
+}
+vec2 overBoard(vec2 p,vec3 ray,float r,float footprint){
+ if(ray.y<=.09)return vec2(0.);
+ float iy=1./ray.y,id=1./max(.025,dot(ray.xz,ray.xz));
+ float w=.0012+min(.002,.21*footprint),s=.52*r*r;
+ vec2 f=turnedBand(p,ray.xz,iy,id,vec4(.001,.012,.016,.020),w,s);
+ f=max(f,turnedBand(p,ray.xz,iy,id,vec4(.012,.037,.008,.013),w,s));
+ f=max(f,turnedBand(p,ray.xz,iy,id,vec4(.037,.064,.011,.011),w,s));
+ return f*smoothstep(.09,.24,ray.y);
 }
 // Resolve the tall windows inside the room probe's broad highlight. A
 // rough finish, or a distant pane, spreads the reflection over the bars.
@@ -473,13 +601,18 @@ void main(){
  }else if(k==4){
   vec2 uv=(p.xy+vec2(-.41,.37)*p.z)*1.8+seed;
   vec3 tint=texture2D(hideMap,uv).rgb;
-  vec3 nap=texture2D(hideNormal,uv*1.44).xyz*2.-1.;
+  bool panel=vUV.x<-.5;
+  vec3 px=dFdx(p),py=dFdy(p);
+  float pitch=panel?max(length(px),length(py)):footprint;
+  // Remove the unresolved, screen-sized hash from distant hide.
+  if(panel)fine*=1.-smoothstep(.00022,.00078,pitch);
+  vec3 nap=vec3(0.);
+  if(panel)nap=panelSlope(p,N,axis,seed,px,py);
+  else nap=texture2D(hideNormal,uv*1.44).xyz*2.-1.;
   float stain=marble(uv*5.)-.5;
-  float closeHide=1.-smoothstep(.0006,.0031,footprint);
+  float closeHide=1.-smoothstep(.0006,.0031,pitch);
   vec3 baseHide=col;
   col*=clamp(.61+dot(tint,vec3(1.62,3.3,1.2))+.21*stain+fine*.153,.67,1.39);
-  vec3 warp=vec3(.947,0.,.321);
-  vec3 tangent=normalize(cross(abs(N.y)>.92?warp:vec3(0.,1.,0.),N));
   float palm=marble(uv*1.35+seed*.1);
   float polish=smoothstep(.4,.84,palm+.21*max(N.y,0.));
   float dye=marble(uv*9.7+3.4*stain)-.5;
@@ -493,8 +626,22 @@ void main(){
   float study=1.-smoothstep(3.,3.55,-p.z);
   col*=mix(vec3(.828,.845,.961),vec3(.704,.677,.623),study);
   col*=mix(vec3(1.),vec3(1.69,1.66,1.914),player);
-  nudge=(tangent*nap.x+cross(N,tangent)*nap.y)*(.081+.115*closeHide);
   r=clamp(.498+stain*.075+nap.y*.071-.127*polish,.326,.655);
+  if(panel){
+   // Firmer saddle hide keeps a deeper grain. The narrower piping
+   // and protected valleys retain the rougher, less polished finish.
+   float saddle=smoothstep(.135,.210,baseHide.r);
+   float detail=1.-smoothstep(.0028,.0085,pitch);
+   nudge=nap*mix(.705,1.38,saddle)*detail;
+   r+=.33*max(0.,vStyle.r-.4)+.023*(1.-smoothstep(.26,.68,vAccess.r));
+  }else{
+   vec3 warp=vec3(.947,0.,.321);
+   vec3 tangent=normalize(cross(abs(N.y)>.92?warp:vec3(0.,1.,0.),N));
+   nudge=(tangent*nap.x+cross(N,tangent)*nap.y)*(.081+.115*closeHide);
+  }
+ }else if(k==5&&vUV.x< -2.){
+  wovenDrop(vUV+vec2(4.,-7.),N,vStyle.r,col,nudge,r);
+  col*=vec3(.553,.525,.50);
  }else if(k==5||k==9){
   // Keep the visible three-dimensional cord and cut ends steady too.
   if(k==5&&(p.y<.03||abs(p.y-3.205)<.018))
@@ -507,7 +654,7 @@ void main(){
   nudge=vec3(fine,yarn,-fine)*.087;
   if(k==5&&p.y>.28)col*=vec3(.553,.525,.50);
  }else if(k==6){float patina=marble(xy*48.+seed*3.)-.5;col*=1.+patina*.31+fine*.12;r=clamp(r+.105*patina,.115,.84);}
- else if(k==7){col*=.82+seed*.4+.30*marble(xy*108.);}
+ else if(k==7){shelfSurface41(p,N,col,r,nudge);}
  else if(k==10){col*=.53+marble(xy*130.);}
  else if(k==12){col=vec3(.825,.856,.918);}
  // Local finishes on the small furnishings, in the same metres as the
@@ -747,6 +894,66 @@ void main(){
    light+=vec3(1.,.775,.563)*wash*smoothstep(5.418,5.483,p.y)*mix(.261,.060,dusk);
   }
  }
+ if(k==7){
+  // The top and back of each shelf mask most analytic sky and bulb
+  // spill. Use its transported sky and lamp field plus the measured
+  // aperture, and admit the broad fill only through exposed openings.
+  bool blade=vUV.x>.25,pot=stoneware41();
+  float visible=.61*vAccess.g+.39*vAccess.b;
+  float opening=smoothstep(.225,.92,visible+.41*vKeys.r);
+  float area=vAccess.a<0.?max(0.,analytic)*visible:vAccess.a;
+  vec3 fill=min(light,vec3(.45))*(.028+.117*opening);
+  vec3 garden=vBounce*(.80+.43*opening)+sky*day*(.36*area+.016+.044*opening)+fill;
+  if(blade){
+   int code=int(vStyle.r*255.+.5);
+   bool fern=code==124||code>=135;
+   // A thin blade transmits part of the light arriving on its other
+   // side. The angle changes with the folded leaf, including underneath.
+   float reverse=.64*dotL(-N,north)+.36*dotL(-N,east);
+   vec3 through=vBounce*.96+sky*day*(.021+.235*opening)*(.41+.59*reverse)+fill*.69;
+   light=mix(garden,through,fern?.235:.18);
+  }else if(pot||r>.65){
+   light=vBounce*(.806+.86*opening)+sky*day*(.384*area+.195*opening*opening)+fill*(.53+1.16*opening);
+   // The baked fields already contain much of the shelf occlusion.
+   // Retain contact under the saucer while softening double darkening.
+   ao=mix(ao,1.,pot?.225:.348);
+  }else light=garden;
+  // Light returned by the timber and the fixtures below the upper board.
+  // A reflected ray from inside a shelf has a warm bias even by daylight.
+  float gap=smoothstep(.025,.684,.79*vKeys.r+.21*min(vAccess.g,vAccess.b));
+  float overcast=smoothstep(.085,.81,visible);
+  float nearShelf=smoothstep(.04,.72,-N.y);
+  float diffuseFill=.09+.91*gap;
+  vec3 wood=mix(vec3(.168,.118,.085),vec3(.046,.028,.008),dusk);
+  vec3 bounced=vec3(0.);
+  int finishCode=int(vStyle.r*255.+.5);
+  if(blade){
+   bool spore=finishCode==124||finishCode>=135;
+   bool folded=finishCode==94||finishCode==124;
+   // The older, thick leaves have two separate walls. Take a share of the
+   // outward diffuse sky on the turned side, including the shadowed tips.
+   float back=1.-smoothstep(.09,.54,visible);
+   float wrapped=folded?.0:back*(.065+.169*dotL(-N,north));
+   bounced=wood*diffuseFill*(spore?.49:.94);
+   bounced+=sky*day*(wrapped+.039*overcast);
+  }else if(pot){
+   // The fired glaze picks up light from the timber below its belly.
+   // Temper the second AO term on the curved return, away from contact.
+   float low=(1.-ao)*(.39+.61*nearShelf);
+   bounced=wood*(.254+1.36*low+.47*dusk)*diffuseFill;
+   bounced+=sky*day*.061*overcast;
+   if(finishCode!=102)bounced+=sky*day*.118*(1.-overcast);
+   ao=mix(ao,1.,.27*1.000);
+  }else if(finishCode==176&&vMatter.r>.16){
+   // A bare clay rim is lit from above and below. Retain the deep
+   // contact at the actual footprint, masking the returned light there.
+   float clear=smoothstep(.11,.39,vAccess.x);
+   bounced=wood*clear*(.85+1.66*nearShelf)*(.23+.77*gap);
+   bounced+=sky*day*overcast*(.09+.16*nearShelf);
+   ao=mix(ao,1.,.58*clear*1.000);
+  }else if(r<.70)bounced=wood*diffuseFill*.43;
+  light+=bounced*1.000;
+ }
  vec3 diffuse=col*light*ao*bounceGain(p,receivingNormal,k);
  vec3 F=mix(vec3(.037),col,metal);vec3 spec=mix(F,max(F,vec3(1.-.75*r)),edge*.91);
  vec3 rayToCourt=reflect(-V,N);
@@ -788,6 +995,31 @@ void main(){
    specL+=reflectLight*1.48;
    specL+=sky*day*paneLight(p,hRay,r)*.97;
    spec+=vec3(.021)*(1.-edge);
+  }
+ }
+ // The playing surface is 1 mm above the walnut table. Reuse the
+ // local illumination on each side's measured linear pigment. Only
+ // replace the reflected light intercepted by one of the chessmen.
+ if(chess&&k==2&&abs(p.y-.751)<.0002&&receivingNormal.y>.95){
+  vec2 q=p.xz-vec2(2.65,-6.95);
+  if(max(abs(q.x),abs(q.y))<.2801){
+   vec2 f=overBoard(q,rayToCourt,r,footprint);
+   float covered=f.x+f.y;
+   vec3 piece=vec3(.102,.046,.018)*f.x+vec3(.661,.477,.253)*f.y;
+   specL+=(light*piece-specL*covered)*(.8/max(1.,covered));
+  }
+ }
+ if(k==7){
+  bool pot=stoneware41(),blade=vUV.x>.25;
+  // Resolve the same finite panes as the nearby lacquer. The ceramic's
+  // clear glaze has a stronger, narrower lobe than a living cuticle.
+  float opening=smoothstep(.05,.82,.48*vAccess.b+.52*vAccess.g);
+  specL*=pot?.36+.51*opening:blade?.175+.32*opening:.235;
+  if(pot||blade){
+   float pane=paneLight(p,rayToCourt,r);
+   float coating=pot?.28:vStyle.r>.48?.06:.145;
+   specL+=sky*day*pane*opening*coating*(pot?1.46:.53);
+   specL+=reflectLight*opening*coating*.32;
   }
  }
  // Bound the broad glints of oiled brass and rough, lacquered surfaces.
@@ -870,7 +1102,6 @@ void main(){
   }
   rgb=rgb*.167+mix(vec3(1.,.486,.228),vec3(1.071,.446,.171),dusk)*transmit*tableCut*(1.747+.405*dusk)*cloth;
  }
- if(k==7)rgb+=col*.18*day;
  if(k==2&&p.y>.898&&p.y<1.014&&distance(p,vec3(3.7418,.9593,-3.9777))<.052){
   vec3 delta=p-vec3(3.7418,.9593,-3.9777);
   vec2 bark=vec2(dot(delta,vec3(.98,0.,.17)),atan(delta.y,delta.z-.17*delta.x)*.039);
@@ -906,6 +1137,99 @@ void main(){
  #include <tonemapping_fragment>
  #include <colorspace_fragment>
 }`;
+// Arc length along the window-seat throw. Its long drop passes over a
+// 166 mm arm roll and a 50 mm turn onto the cushion. The existing stripe
+// meshes share these coordinates even though the panels are separate.
+function throwArc(x,y){
+ const u=x-5.295,v=y-.676;
+ if(v>=0)return .166*(Math.atan2(u,v)+Math.PI*.5);
+ if(u<0)return v*1.04+.065*Math.min(0,y-.41);
+ const lower=.166*Math.PI+.092;
+ if(y>.584)return .166*Math.PI-v;
+ return x<5.535?lower+.050*Math.atan2(.584-y,5.535-x):lower+.050*Math.PI*.5+x-5.535;
+}
+// These evaluated seating panels have no UV layout. Mark just the
+// upholstery in the existing empty channel. Leave the other hides,
+// book bindings, desk inserts, coasters and textiles alone.
+function seatingFinish(geo,record){
+ if(record.tex!=='body')return;
+ const seating=/^(?:seat[01]0|study10|chess|north(?:0[12]|1[12]|2[12]))$/.test(record.area);
+ const throwOverArm=record.area==='north11';
+ if(!seating&&!throwOverArm)return;
+ const {pigment,finish,position,uv}=geo.attributes;
+ for(let i=0;i<position.count;i++){
+  const k=pigment.array[i*4+3];
+  if(k!==4&&k!==5)continue;
+  const y=position.array[3*i+1],r=finish.array[4*i];
+  if(seating&&k===4&&y>.09&&y<1.2&&r!==140&&r!==145)uv.array[2*i]=-1;
+  if(throwOverArm&&k===5&&y>.18&&position.array[3*i+2]<-7.04){
+   uv.array[2*i]=-4+throwArc(position.array[3*i],y);
+   uv.array[2*i+1]=-position.array[3*i+2];
+  }
+ }
+}
+// Recover the original blade coordinates from the evaluated mesh order. The
+// UV stream is empty on this family. Encode age in the integer part of the
+// first component, keeping the pre-existing finish and light fields intact.
+const growth41={"1":[[82989,80,1],[83096,80,1],[83203,80,1],[83342,80,1],[83449,80,1],[83556,80,1],[83687,80,1],[83794,80,1],[83941,80,1],[84048,80,1],[84155,80,1],[84262,80,1],[84409,80,1],[84516,80,1],[84623,80,1],[84730,80,1],[84837,80,1],[84929,80,1],[85021,80,1],[85113,80,1],[142026,99,"anOdeg=="],[142947,99,"GWp9kA=="],[143868,99,"G4+Bpg=="],[144789,99,"L1dubw=="],[145710,99,"O0ikyA=="],[146601,99,"TY2O"],[152313,40,"Ly8vLy8vLy8vLy8vLy8vLy8vLy8vLy8v",[679,756,839]],[153384,40,"ZWVlZWVlZWVlZWVlZWVlZWVlZWVlZQ=="],[154378,40,"oaGhoaGhoaGhoaGhoaGhoaGhoaGhoQ=="],[155372,40,"jIyMjIyMjIyMjIyMjIyMjIyMjIw=",[676,799]],[156284,40,"Ly8vLy8vLy8vLy8vLy8vLy8vLy8vLy8v"],[157358,40,"JSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUl",[679,959]],[158430,40,"ampqampqampqampqampqampqampqag=="],[159424,40,"Xl5eXl5eXl5eXl5eXl5eXl5eXl4="],[160338,40,"YmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJi"],[161412,40,"t7e3t7e3t7e3t7e3t7e3t7e3t7e3t7e3"],[162486,40,"29vb29vb29vb29vb29vb29vb29vb29vb29vb2w=="],[163720,40,"qKioqKioqKioqKioqKioqKioqKioqKioqKg="],[170140,40,"VlZWVlZWVlZWVlZWVlZWVlZWVlY=",[799]],[171053,40,"QEBAQEBAQEBAQEBAQEBAQEBAQEBAQA==",[636]],[172046,40,"mZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZ"],[173120,40,"T09PT09PT09PT09PT09PT09PT09PT09P"],[174194,40,"RUVFRUVFRUVFRUVFRUVFRUVFRUVFRQ=="],[175188,40,"qqqqqqqqqqqqqqqqqqqqqqqqqqo=",[199]],[176101,40,"YmJiYmJiYmJiYmJiYmJiYmJiYmI=",[679]],[177014,40,"Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs="],[177928,40,"qqqqqqqqqqqqqqqqqqqqqqqqqqqqqg=="],[178922,40,"Tk5OTk5OTk5OTk5OTk5OTk5OTk4="],[179836,40,"ysrKysrKysrKysrKysrKysrKysrKysrK"],[180910,40,"paWlpaWlpaWlpaWlpaWlpaWlpaWlpQ=="],[181904,40,"qKioqKioqKioqKioqKioqKioqKioqA=="]],"3":[[59350,40,"enp6enp6enp6enp6enp6enp6enp6enp6"],[60424,40,"hoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaG",[439,876,959]],[61495,40,"nZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnQ==",[836]],[62488,40,"hISEhISEhISEhISEhISEhISEhISEhISE",[796,916,959]],[63559,40,"ZmZmZmZmZmZmZmZmZmZmZmZmZmZmZg=="],[64553,40,"WVlZWVlZWVlZWVlZWVlZWVlZWVlZWQ=="],[65547,40,"nJycnJycnJycnJycnJycnJycnJycnJyc"],[66621,40,"oKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCg"],[67695,40,"gYGBgYGBgYGBgYGBgYGBgYGBgYGBgQ=="],[68689,40,"MTExMTExMTExMTExMTExMTExMTExMTEx"],[69763,40,"d3d3d3d3d3d3d3d3d3d3d3d3d3c="],[70677,40,"zs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs4="],[71831,40,"urq6urq6urq6urq6urq6urq6urq6urq6"],[72905,40,"qKioqKioqKioqKioqKioqKioqKioqKioqKg="],[79746,99,"V2Belg=="],[80667,99,"b1uAkA=="],[81588,99,"a4RNhA=="],[82509,99,"M4+Org=="],[83430,99,"GS2UwA=="],[84321,99,"PDNr"],[90122,99,"NjWdxw=="],[91043,99,"Rj1lkg=="],[91964,99,"ZXGcnw=="],[92885,99,"LXp3dg=="],[93806,99,"K1NUug=="],[94697,99,"NG9N"]],"4":[[16375,40,"n5+fn5+fn5+fn5+fn5+fn5+fn5+fn5+f",[279]],[17448,40,"jIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyM"],[18522,40,"nZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ0=",[199,596]],[19434,40,"g4ODg4ODg4ODg4ODg4ODg4ODg4ODgw==",[439]],[20427,40,"MTExMTExMTExMTExMTExMTExMTE="],[21341,40,"dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0",[916]],[22414,40,"bW1tbW1tbW1tbW1tbW1tbW1tbW1tbQ=="],[23408,40,"nJycnJycnJycnJycnJycnJycnJw="],[24322,40,"QUFBQUFBQUFBQUFBQUFBQUFBQUE="],[25236,40,"QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFB"],[26310,40,"S0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tL"],[27384,40,"rKysrKysrKysrKysrKysrKysrKysrKysrKw="],[28538,40,"ra2tra2tra2tra2tra2tra2tra2tra2tra0="],[29692,40,"3t7e3t7e3t7e3t7e3t7e3t7e3t7e3t7e3t7e3g=="]],"5":[[16720,99,"EUWjkg=="],[17641,99,"YzNgcA=="],[18562,99,"Q0mpsg=="],[19483,99,"GoV1iA=="],[20404,99,"G1GRrw=="],[21295,99,"HkOd"]],"21":[[48535,70,17],[49785,70,17],[51035,70,17],[52285,70,17],[53535,70,17],[54785,70,17],[56035,70,17],[57285,70,17],[58535,70,17],[59785,70,17],[62024,70,17],[63274,70,17],[64524,70,17],[65774,70,17],[67024,70,17],[68274,70,17],[69524,70,17],[70774,70,17],[72024,70,17],[73274,70,17],[112310,99,"YDFsgw=="],[113231,99,"MYp8ow=="],[114152,99,"T0Bfmw=="],[115073,99,"OXCdxw=="],[115994,99,"akOsmQ=="],[116885,99,"LWNh"]],"23":[[17893,40,"jo6Ojo6Ojo6Ojo6Ojo6Ojo6Ojo6Ojg==",[516]],[18886,40,"l5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eX",[636,836]],[19958,40,"T09PT09PT09PT09PT09PT09PT08=",[596]],[20871,40,"n5+fn5+fn5+fn5+fn5+fn5+fn58="],[21785,40,"mZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZ",[39,319,359,799,836]],[22854,40,"Z2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2c=",[516]],[23767,40,"MTExMTExMTExMTExMTExMTExMTExMTEx"],[24841,40,"pqampqampqampqampqampqampqampqam",[519]],[25914,40,"q6urq6urq6urq6urq6urq6urq6s="],[26828,40,"WVlZWVlZWVlZWVlZWVlZWVlZWVlZWQ==",[39]],[27821,40,"2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dk="],[28975,40,"p6enp6enp6enp6enp6enp6enp6enpw=="],[29969,40,"sLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCw"]],"27":[[69845,80,1],[69952,80,1],[70059,80,1],[70198,80,1],[70305,80,1],[70412,80,1],[70543,80,1],[70650,80,1],[70797,80,1],[70904,80,1],[71011,80,1],[71118,80,1],[71265,80,1],[71372,80,1],[71479,80,1],[71586,80,1],[71693,80,1],[71785,80,1],[71877,80,1],[71969,80,1],[86776,70,17],[88026,70,17],[89276,70,17],[90526,70,17],[91776,70,17],[93026,70,17],[94276,70,17],[95526,70,17],[96776,70,17],[98026,70,17]],"33":[[169493,80,1],[169600,80,1],[169707,80,1],[169846,80,1],[169953,80,1],[170060,80,1],[170191,80,1],[170298,80,1],[170445,80,1],[170552,80,1],[170659,80,1],[170766,80,1],[170913,80,1],[171020,80,1],[171127,80,1],[171234,80,1],[171341,80,1],[171433,80,1],[171525,80,1],[171617,80,1]]};
+function leafCharts41(geo,batch){
+ const recipes=growth41[batch.id];
+ if(!recipes)return;
+ const {uv,finish,pigment}=geo.attributes,chart=uv.array,ink=pigment.array;
+ const longitudinal=[0,.036,.105,.206,.331,.472,.622,.75,.859,.948,1];
+ const width=[-1,-.69,-.32,-.07,0,.07,.32,.69,1],pinna=[-1,-.20,0,.20,1];
+ for(const [start,step,entry,gaps] of recipes){
+  let index=start;
+  const set=(a,u,v,age)=>{
+   const i=index+a;
+   if(ink[4*i+3]!==7||chart[2*i]!==0.||chart[2*i+1]!==0.)throw Error('Unexpected shelf plant chart');
+   chart[2*i]=age*2+.5+u;chart[2*i+1]=v;
+  };
+  if(step<90&&step!==40){
+   // The earlier south and entrance specimens have two complete faces and
+   // a narrow return edge. Carry the same midrib onto their undersides.
+   const fern=step===70,h=fern?6:7;
+   for(let j=0;j<entry;j++,index+=step){
+    const rough=finish.array[index*4],age=fern?rough===135?72:rough===142?132:174:rough===107?94:rough===120?171:126;
+    const pair=(r,k,l,m=0)=>{
+     for(let s=0;s<5;s++){
+      set(k[s]+m,r/h,s*.5-1,age);
+      set(l[s]+m,r/h,s*.5-1,age);
+     }
+    };
+    if(fern){
+     pair(0,[0,6,10,14,66],[3,8,12,16,67]);
+     pair(1,[2,1,7,11,15],[4,5,9,13,17]);
+    }else{
+     pair(0,[0,1,8,12,16],[4,7,11,15,19]);
+     pair(1,[3,2,9,13,17],[5,6,10,14,18]);
+    }
+    for(let r=2;r<h;r++)pair(r,[1,0,4,6,8],[2,3,5,7,9],10*r-(fern?2:0));
+    pair(h,[fern?10:8,0,2,4,6],[fern?11:9,1,3,5,7],step-10-(fern?2:0));
+   }
+   continue;
+  }
+  // West blades follow two mirrored fern windings and one pothos winding.
+  // Skip only the 35 merged, sub-millimetre points at the tips of pinnae.
+  const ages=atob(entry),fern=step===40,w=fern?5:9,h=fern?7:10;
+  let slot=0,lost=0;
+  for(let j=0;j<ages.length;j++){
+   const age=ages.charCodeAt(j),rev=fern&&!(j%2);
+   const point=(r,s)=>{
+    if(gaps&&slot===gaps[lost]){lost++;slot++;return;}
+    set(0,fern?r/7:longitudinal[r],fern?pinna[s]:width[s],age);
+    index++;slot++;
+   };
+   point(0,+rev);point(1,+rev);point(1,+!rev);point(0,+!rev);
+   for(let s=2;s<w;s++){point(rev?0:1,s);point(rev?1:0,s);}
+   for(let r=2;r<=h;r++){
+    point(r,+rev);point(r,+!rev);
+    for(let s=2;s<w;s++)point(r,s);
+   }
+  }
+ }
+}
+
 export async function loadInterior(meta,manifest,rig,progress){
  const root=new THREE.Group();root.name='The woodland library';
  const groups={static:root},rest={};
@@ -1001,7 +1325,7 @@ export async function loadInterior(meta,manifest,rig,progress){
    const geo=decode(bytes,record);
    // Preserve the baked per-vertex light and visibility offsets in this batch.
    for(const [start,end] of replaced[record.id]||[])geo.index.array.fill(0,start,end);
-   fitKilims(geo,record);
+   fitKilims(geo,record);leafCharts41(geo,record);seatingFinish(geo,record);
    // The same ground and snowy branches are in landscape batches
    // 018 and 005, with full outdoor lighting. Keep those copies.
    // Clear only the duplicate indices and retain the roof snow.

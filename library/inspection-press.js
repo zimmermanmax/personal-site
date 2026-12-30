@@ -4,7 +4,7 @@ import { stampLight } from './book-light.js';
 // In the reader the front faces the camera and the spine sits on its left.
 import * as THREE from 'three';
 import { paintBookBack, createShelfPaperMaterial } from './book-finish.js';
-import { enrich, grain, nativeFold, foldReturns, roundedCase, handDetails, nativeCordMaterial, cordDye, threadPitch, liningDepth, jacketGeometry, cutLeaves, wrap, shelfLight, handLight } from './binding-tools.js';
+import { enrich, grain, nativeFold, foldReturns, roundedCase, handDetails, nativeCordMaterial, cordDye, threadPitch, threadStock, liningDepth, jacketGeometry, cutLeaves, wrap, shelfLight, handLight } from './binding-tools.js';
 import { stock, finishRoughness, signatures, detailTile } from './shelf-press.js';
 
 const loader=new THREE.TextureLoader();
@@ -310,20 +310,20 @@ export async function deskPress(scene,items,spines,spineReady){
   const unframe=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),-Math.PI/2);
   const out=[],rect=spines.geometry.attributes.pressRect;
   for(const part of [2,3]){
-    const position=[],normal=[],uv=[],color=[],indices=[],ranges=[];
+    const position=[],normal=[],uv=[],color=[],yarn=[],indices=[],ranges=[];
     const v=new THREE.Vector3();
     for(const [j,{s,index}] of desk.entries()){
       const g=parts[j][part];
       if(!g)continue;
       if(part===3)cordUV(g,s);
-      const cotton=part===3?cordDye(s):null;
+      const cotton=part===3?cordDye(s):null,stock=cotton&&threadStock(s);
       const a=g.attributes,base=position.length/3;
       const q=s.pose.clone().multiply(unframe),center=new THREE.Vector3().fromArray(s.p);
       for(let k=0;k<a.position.count;k++){
         position.push(...v.fromBufferAttribute(a.position,k).applyQuaternion(q).add(center));
         normal.push(...v.fromBufferAttribute(a.normal,k).applyQuaternion(q).normalize());
         if(part===2)color.push(...v.fromBufferAttribute(a.color,k));
-        else {color.push(cotton.r,cotton.g,cotton.b);uv.push(a.uv.getX(k),a.uv.getY(k));}
+        else {yarn.push(...stock);color.push(cotton.r,cotton.g,cotton.b);uv.push(a.uv.getX(k),a.uv.getY(k));}
         if(part===2)uv.push(rect.getX(index)+rect.getZ(index)*a.uv.getX(k),rect.getY(index)+rect.getW(index)*a.uv.getY(k));
       }
       for(const k of g.index.array)indices.push(base+k);
@@ -336,6 +336,7 @@ export async function deskPress(scene,items,spines,spineReady){
     g.setAttribute('color',new THREE.Float32BufferAttribute(color,3));
     g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
     g.setIndex(indices);
+    if(part===3)g.setAttribute('yarn',new THREE.Float32BufferAttribute(yarn,4));
     stampLight(g,ranges,items);
     const mat=shelfLight(part===2?new THREE.MeshStandardMaterial({map,vertexColors:true,roughness:.64}):nativeCordMaterial());
     const mesh=new THREE.Mesh(g,mat);

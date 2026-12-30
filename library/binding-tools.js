@@ -615,25 +615,46 @@ export function cutLeaves(s=null){
   return g;
 }
 
-// Inside the case, a U-shaped pastedown slips under the cut leaves. The
-// corner mitres and the thin outer roll catch light even at a grazing angle.
-function endpaperGeometry(){
+// Board paper follows the cloth dye. Stock and paper grain set registration,
+// with a narrow pressed rule on some of the sewn and raised bindings.
+function pastedown(s){
+  const {seed,grain}=paperCut(s),k=s.print.finish;
+  const cloth=new THREE.Color(s.print.color);
+  const hue=new THREE.Color(.802-.091*seed,.743-.115*seed,.634-.152*seed);
+  hue.lerp(cloth,[.075,.191,.397,.508][k]+grain*[.077,.148,.212,.196][k]);
+  hue.multiplyScalar(1.-k*.045);
+  const head=.00106+grain*.000274,fore=.00109+seed*.000266;
+  const throat=.00442+.00026*(1-grain);
+  const height=s.height-2*head,depth=s.depth-fore-throat;
+  return {head,fore,throat,height,depth,hue,grain,ruled:k===3||k===2&&grain>.615};
+}
+
+// A continuous U folds along the head, fore-edge and tail. The outer lip
+// slips under the turned jacket. The inner end is concealed by the leaves.
+function endpaperGeometry(stock=null){
   const pts=[],color=[],uv=[],index=[];
-  function facet(a,b,c,d){
-    const j=pts.length/3;
-    for(const [u,v,z]of[a,b,c,d]){
-      pts.push(.000046+z*.000088,u,v);
-      color.push(.55+z*.45,.50+z*.48,.44+z*.48);uv.push(v,u);
+  const runs=stock?[
+    [0,0,.000031,.49],[.000095,.000091,.000098,.793],
+    [.00030,.00032,.000131,1],[.00056,.00059,.000114,.988],
+    ...(stock.ruled?[
+      [.000737,.00078,.000111,.97],[.000813,.00086,.000084,.51],
+      [.000887,.000936,.000085,.56],[.000963,.001014,.000109,.968]
+    ]:[]),
+    [.00249,.00327,.000104,.89],
+    [.00447-stock.head,.00533-stock.fore,.000092,.683],
+    [.00508-stock.head,.00607-stock.fore,.000078,.327],
+    [.00699-stock.head,.00918-stock.fore,.000054,.205]
+  ]:[
+    [0,0,.000031,.49],[.00096,.00129,.000127,1],[.0222,.052,.000054,.119]
+  ];
+  for(const [head,fore,lift,value]of runs){
+    const y=.5-head/(stock?stock.height:1),z=.5-fore/(stock?stock.depth:1),base=pts.length/3;
+    for(const [u,v]of [[-y,-.5],[-y,z],[y,z],[y,-.5]]){
+      pts.push(lift,u,v);uv.push(v,u);
+      color.push(value,value*(.977+.023*value),value*(.92+.08*value));
     }
-    const sign=(b[0]-a[0])*(c[1]-a[1])-(c[0]-a[0])*(b[1]-a[1]);
-    if(sign>0)index.push(j,j+1,j+2,j,j+2,j+3);else index.push(j,j+2,j+1,j,j+3,j+2);
+    if(base)for(let j=base;j<base+3;j++)index.push(j-4,j,j+1,j-4,j+1,j-3);
   }
-  for(const side of [-1,1]){
-    facet([.495*side,-.47,0],[.495*side,.493,0],[.493*side,.490,1],[.493*side,-.47,1]);
-    facet([.493*side,-.47,1],[.493*side,.490,1],[.473*side,.454,.29],[.473*side,-.47,.29]);
-  }
-  facet([-.495,.493,0],[.495,.493,0],[.493,.490,1],[-.493,.490,1]);
-  facet([-.493,.490,1],[.493,.490,1],[.473,.454,.29],[-.473,.454,.29]);
   const g=new THREE.BufferGeometry();
   g.setAttribute('position',new THREE.Float32BufferAttribute(pts,3));
   g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
@@ -645,23 +666,66 @@ function cordGeometry(segments=7){
   g.rotateZ(Math.PI/2);
   return g;
 }
-function threadMaterial(instanced,pitch=0){
+// Physical pitch, winding start, drift and cotton tone vary by binding.
+// Keep the original axial and angular UVs, including all seam corrections.
+export function threadStock(s,shelf=false){
+  if(!s||s.print.finish<2)return [0,0,0,0];
+  let key=Number(s.bookId)%2147483647;
+  const draw=()=>((key=(key*48271+1234567)%2147483647)/2147483647);
+  draw();draw();
+  const gallery=s.wall==='South'&&s.case!==0;
+  const turns=(s.width-(gallery?.00505:.00474))/(.00193+.00051*draw());
+  return [shelf?turns:turns/threadPitch(s),draw(),.031+.046*draw(),draw()];
+}
+function threadMaterial(instanced,held=null){
   const m=new THREE.MeshStandardMaterial({roughness:.74});
+  const batched=instanced||!held;
   m.onBeforeCompile=shader=>{
-    shader.uniforms.twist={value:pitch};
-    shader.vertexShader=(instanced?'attribute float yarn;':'uniform float twist;')+'varying vec3 vYarn;\n'+shader.vertexShader;
+    if(!batched)shader.uniforms.yarn={value:new THREE.Vector4(...threadStock(held))};
+    const vary='varying vec2 vCoil; varying vec4 vThread;\n';
+    shader.vertexShader=(batched?'attribute':'uniform')+' vec4 yarn;\n'+vary+shader.vertexShader;
     shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
-      vYarn=vec3(uv,${instanced?'yarn':'twist'});`);
-    shader.fragmentShader='varying vec3 vYarn;\n'+shader.fragmentShader;
+      vCoil=vec2(uv.x,uv.y*yarn.x);
+      vThread=yarn;`);
+    shader.fragmentShader=vary+shader.fragmentShader;
     shader.fragmentShader=shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
-      float spiral=vYarn.y*vYarn.z+vYarn.x;
-      float close=1.-smoothstep(.21,.78,fwidth(spiral));
-      float dark=.5+(smoothstep(-.35,.35,cos(spiral*6.283185))-.5)*close;
-      vec3 braid=mix(diffuseColor.rgb,vec3(.77,.554,.298),dark);
-      float twistCut=.93+.07*cos(spiral*18.84956)*close;
-      diffuseColor.rgb=mix(diffuseColor.rgb,braid*twistCut,step(.1,vYarn.z));`);
+      vec2 threadAxial=vec2(dFdx(vCoil.y),dFdy(vCoil.y));
+      vec2 threadGrad=threadAxial+vec2(dFdx(vCoil.x),dFdy(vCoil.x));
+      float threadSlope=0.;
+      if(vThread.x>0.){
+        vec3 cotton=mix(vec3(.506,.372,.216),vec3(.82,.701,.514),vThread.w);
+        vec3 threadDye=diffuseColor.rgb;
+        diffuseColor.rgb=.465*(threadDye+cotton);
+        // Bound the winding drift as well as the base frequency. Each ply
+        // fades independently before its own half-cycle per pixel.
+        float axialSpan=dot(abs(threadAxial),vec2(1.));
+        float w=dot(abs(threadGrad),vec2(1.))+2.*vThread.z*axialSpan;
+        if(w<.47){
+          float offset=6.2831853*vThread.y;
+          vec2 wave=vec2(1.13097336,2.63893783)*vCoil.y+vec2(offset,-offset);
+          vec2 drift=sin(wave);
+          float a=6.2831853*(vCoil.x+vCoil.y+vThread.y+vThread.z*dot(drift,vec2(1.,.32)));
+          float fibre=6.*a+offset+.94*drift.x;
+          float hair=12.*a-offset+.76*drift.y;
+          vec4 cottonPass=1.-smoothstep(vec4(.14),vec4(.47),
+            vec4(w,2.*w,6.*w+.17*axialSpan,12.*w+.32*axialSpan));
+          float band=cos(a);
+          float threadMix=.5+cottonPass.x*mix(.5*band,smoothstep(-.48,.48,band)-.5,1.-smoothstep(.033,.146,w));
+          vec3 folds=vec3(2.*a,fibre,hair);
+          float threadShade=.93+dot(cos(folds)*cottonPass.yzw,vec3(.052,.024,.011));
+          diffuseColor.rgb=mix(threadDye,cotton,threadMix)*threadShade;
+          threadSlope=dot(sin(folds)*cottonPass.yzw,vec3(.067,.028,.008));
+          threadGrad+=threadAxial*(vThread.z*dot(cos(wave),vec2(1.13097336,.84446011)));
+        }
+      }`);
+    shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
+      vec3 yarnX=dFdx(-vViewPosition),yarnY=dFdy(-vViewPosition);
+      if(abs(threadSlope)>1e-6){
+        vec3 ridge=threadGrad.x*cross(yarnY,normal)+threadGrad.y*cross(normal,yarnX);
+        normal=normalize(normal+ridge*(threadSlope*inversesqrt(max(1e-23,dot(ridge,ridge)))));
+      }`);
   };
-  m.customProgramCacheKey=()=>instanced?'shelf-thread-29':'held-thread-29';
+  m.customProgramCacheKey=()=>batched?'row-cotton-40':'held-cotton-40';
   return m;
 }
 export function cordDye(s){
@@ -671,7 +735,7 @@ export function threadPitch(s){
   return s.print.finish>=2?Math.round((s.width-.005)/.0022):0;
 }
 export function nativeCordMaterial(s){
-  const m=threadMaterial(false,1);
+  const m=threadMaterial(false,s);
   if(s)m.color.copy(cordDye(s));
   else m.vertexColors=true; // the desk uses a single mesh for several copies
   return m;
@@ -679,8 +743,7 @@ export function nativeCordMaterial(s){
 function cases(s,emit,withCord){
   const w=s.width,h=s.height,d=s.depth;
   const q=new THREE.Quaternion(),p=new THREE.Vector3(),scale=new THREE.Vector3(),m=new THREE.Matrix4();
-  const tone=(Number(s.bookId)%73)/73;
-  const paper=new THREE.Color(.64+.14*tone,.54+.10*tone,.392+.102*tone);
+  const liner=pastedown(s);
   const sewn=s.print.finish>=2;
   const cotton=cordDye(s);
   const gallery=sewn&&s.wall==='South'&&s.case!==0;
@@ -692,9 +755,9 @@ function cases(s,emit,withCord){
   const depth=gallery?.00519+r:sewn?.00569:.00568;
   const span=w-(gallery?.005:.00474);
   for(const sign of [-1,1]){
-    p.set(sign*(w*.5-.0025),0,0);
+    p.set(sign*(w*.5-.0025),0,(liner.throat-liner.fore)*.5);
     q.setFromAxisAngle(new THREE.Vector3(0,0,1),sign===1?Math.PI:0);
-    emit('paper',m.compose(p,q,scale.set(1,h,d)),paper,0);
+    emit('paper',m.compose(p,q,scale.set(1,liner.height,liner.depth)),liner.hue,0);
     if(!withCord)continue;
     p.set(0,sign*(h*.5-drop),-d*.5+depth);
     emit('cord',m.compose(p,q.identity(),scale.set(span,peak,r)),cotton,threadPitch(s));
@@ -702,9 +765,9 @@ function cases(s,emit,withCord){
 }
 export function handDetails(binding,s){
   const toHeld=new THREE.Matrix4().makeRotationY(Math.PI/2);
-  const papers=endpaperGeometry(),cord=cordGeometry(14),mounted=[];
+  const papers=endpaperGeometry(pastedown(s)),cord=cordGeometry(14),mounted=[];
   const paperMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.91});
-  const cordMat=threadMaterial(false);
+  const cordMat=threadMaterial(false,s);
   cases(s,(kind,m,color,pitch)=>{
     const band=kind==='cord',mat=band?cordMat:paperMat;
     mat.color.copy(color);
@@ -738,7 +801,7 @@ export function shelfDetails(scene,items){
   for(const [kind,records]of Object.entries(entries)){
     const cord=kind==='cord';
     const g=cord?cordGeometry():endpaperGeometry();
-    if(cord)g.setAttribute('yarn',new THREE.InstancedBufferAttribute(new Float32Array(records.map(r=>r.pitch)),1));
+    if(cord)g.setAttribute('yarn',new THREE.InstancedBufferAttribute(new Float32Array(records.flatMap(r=>threadStock(r.s,true))),4));
     const mat=cord?threadMaterial(true):new THREE.MeshStandardMaterial({vertexColors:true,roughness:.89});
     stampLight(g,records);
     const mesh=new THREE.InstancedMesh(g,shelfLight(mat),records.length);

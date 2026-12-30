@@ -102,19 +102,31 @@ vec3 roomParallax(vec3 p,vec3 ray,vec3 box,float rough){
  // Integrate the chances of a nearby hit front-to-back. The gradient
  // must turn down before accepting a hit. That avoids reflecting the
  // same surface when the eye turns almost parallel to it.
+ bool parquet=abs(vKind-1.)<.5&&abs(p.y-.0091)<.002&&vN.y>.8;
  float t=.10,clearance=0.,remaining=1.;
  for(int i=0;i<8;i++){
   if(t>=end||remaining<=0.)break;
   vec3 point=(p+t*ray)/vec3(9.,6.5,-8.4);
   float d=2.55*textureLod(roomDistance,point,0.).r;
-  float hit=smoothstep(0.,.014,clearance-d)*(1.-smoothstep(.023,.038+.012*(t-.10),d));
+  // The footprint of an oiled board broadens along a reflected ray.
+  // Bound partial hits where the cone grazes a distant occluder.
+  float width=parquet?.014+.05*max(0.,t-.42):.014;
+  float edge=.038+(parquet?.018:.012)*(t-.10);
+  float hit=smoothstep(0.,width,clearance-d)*(1.-smoothstep(parquet?.019:.023,edge,d));
   float weight=remaining*hit;
   best-=(end-t)*weight;
   remaining-=weight;
   clearance=max(clearance,d);
   t+=max(.10,.62*d);
  }
- return mix(box,p+ray*best,(1.-fade)*smoothstep(.0,.065,end-best));
+ float support=(1.-fade)*smoothstep(.0,.065,end-best);
+ if(parquet){
+  // Mix in inverse range. A linear blend in metres pulls a nearby
+  // reflection toward the wall. Include the 1.465 m probe elevation
+  // when estimating the ranges from the capture to the two hits.
+  support*=(end+1.465)/(1.465+mix(best,end,support));
+ }
+ return mix(box,p+ray*best,support);
 }
 #endif
 vec3 reflected(vec3 r,float rough){

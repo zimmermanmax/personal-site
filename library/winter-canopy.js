@@ -132,7 +132,13 @@ export function winterCanopy(exterior, uniforms, heightAt, random, specimens, pr
       if(!instances.length)continue;
       const trees=new THREE.InstancedMesh(geometry,mat,instances.length);
       trees.name='Woodland · return of the distant trees';
-      trees.renderOrder=900.5;
+      // These instanced trees share one material. Sorting by their
+      // distant bounding spheres lets a head turn reverse the colour
+      // blend of entire species. Composite the planting rings from
+      // far to near around the house, independent of frustum culling.
+      let distance=0;
+      for(const {elements:e} of instances)distance+=Math.hypot(e[12]-4.5,e[14]+4.2);
+      trees.renderOrder=900.5+.23/(1.+distance/(30.*instances.length));
       instances.forEach((m,i)=>trees.setMatrixAt(i,m));
       trees.raycast=()=>{};
       exterior.add(trees);
