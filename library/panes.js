@@ -32,6 +32,107 @@ float paneDepth(vec2 uv,vec4 bounds,vec2 law){
  float z=textureLod(paneDepthMap,clamp(uv,bounds.xy,bounds.zw),0.).r;
  return mix(law.x,law.y,z);
 }
+// The fire's two spherical lights illuminate the room but have no mesh.
+// Evaluate their finite reflected solid angles on the actual glass ray.
+// The first opaque depth in that capture blocks the lights behind rails,
+// books or a fold of the iron basket. Keep the captured moving flames.
+// Test each emitter's own parallax against the four surrounding depth
+// values. Comparing first preserves separation between rails and flames.
+// Never interpolate the room depth itself across an occlusion boundary.
+float visible66(float front66,vec4 chart66,vec4 depth66,vec4 bounds66){
+ float z66=front66*depth66.w;
+ vec2 uv66=chart66.xy+chart66.zw*(z66/(depth66.z+z66));
+ vec2 pixel66=uv66/panePx-.5;
+ vec2 sub66=fract(pixel66);
+ vec2 at66=(floor(pixel66)+.5)*panePx;
+ vec4 t66=vec4(paneDepth(at66,bounds66,depth66.xy),
+               paneDepth(at66+vec2(panePx.x,0.),bounds66,depth66.xy),
+               paneDepth(at66+vec2(0.,panePx.y),bounds66,depth66.xy),
+               paneDepth(at66+panePx,bounds66,depth66.xy));
+ vec4 first66=depth66.z*t66/(1.-t66);
+ vec4 access66=smoothstep(vec4(-.008),vec4(.022),(first66-z66)/depth66.w);
+ vec2 line66=mix(access66.xz,access66.yw,sub66.x);
+ return mix(line66.x,line66.y,sub66.y);
+}
+float sphere66(vec3 offset66,float radius66,vec3 unit66,vec4 chart66,vec4 depth66,vec4 bounds66,float slope66){
+ float axial66=dot(offset66,unit66);
+ if(axial66<=0.)return 0.;
+ vec3 shoulder66=offset66-axial66*unit66;
+ float miss66=dot(shoulder66,shoulder66);
+ float spread66=clamp((.00245+1.25*slope66)*axial66,.006,.049);
+ float high66=radius66+spread66;
+ if(miss66>=high66*high66)return 0.;
+ float front66=axial66-sqrt(max(0.,radius66*radius66-miss66));
+ float clear66=visible66(front66,chart66,depth66,bounds66);
+ // A soft projected limb with the same integrated solid angle. The
+ // smoothstep radius distribution adds spread squared over five to
+ // mean squared radius. The following two factors restore both energy
+ // and a gentle, centred variation through the luminous volume.
+ float r266=radius66*radius66;
+ float w266=spread66*spread66;
+ float mass66=r266+.2*w266;
+ float twiceMoment66=(r266*r266+1.2*r266*w266+.085714286*w266*w266)/mass66;
+ float chord66=1.+.115*(1.-2.*miss66/twiceMoment66);
+ float area66=r266/mass66;
+ return clear66*area66*chord66*(1.-smoothstep(radius66-spread66,high66,sqrt(miss66)));
+}
+vec3 grate66(vec3 unit66,vec4 chart66,vec4 depth66,vec4 bounds66,float slope66,float valid66,vec3 live66){
+ vec3 centre66=vec3(.411,.408,-4.345)-vP;
+ float t66=dot(centre66,unit66);
+ vec3 delta66=centre66-unit66*t66;
+ if(t66<0.||dot(delta66,delta66)>.165||valid66<=.35)return vec3(0.);
+ float spill66=sphere66(centre66,.179,unit66,chart66,depth66,bounds66,slope66);
+ float heart66=sphere66(vec3(.268,.372,-4.206)-vP,.119,unit66,chart66,depth66,bounds66,slope66);
+ // A uniform sphere emits P/(4 pi^2 r^2) per projected unit area
+ // and steradian. Power, colour and radii follow the native lights.
+ vec3 light66=vec3(1.,.295,.077)*mix(13.43950,13.38637,dusk)*spill66
+             +vec3(1.,.233,.040)*mix(19.67610,19.94566,dusk)*heart66;
+ // The recorded plume folds are already located by this mirror.
+ // Give the hottest part of that same field a share of the return
+ // without introducing another animation clock or a new image.
+ float gas66=max(0.,live66.r-1.42*live66.g);
+ float core66=smoothstep(.21,3.98,gas66);
+ float folds66=.938+.302*core66;
+ return light66*folds66*smoothstep(.35,.95,valid66)*clamp(pulse,.84,1.16);
+}
+// Integrate the two returns from a 12 mm glass plate. Use the ratio
+// between front and internal Fresnel returns, since the parent material
+// already sets the total reflected fraction and transmitted daylight.
+vec3 plate66(vec4 front66,vec2 coord66,vec4 bounds66,vec4 tile66,vec3 unit66,vec3 hit66,float distance66,float eye66){
+ if(front66.a<.93)return front66.rgb;
+ bool north66=vP.z< -8.35;
+ float mu66=abs(north66?unit66.z:unit66.x);
+ float ct66=sqrt(1.316484+mu66*mu66);
+ vec2 x66=vec2(mu66,2.316484*mu66);
+ vec2 f66=(x66-ct66)/(x66+ct66);
+ vec2 r66=f66*f66;
+ vec2 pair66=r66/(1.+r66);
+ float rear66=1.-.5*(r66.x+r66.y)/max(.0001,pair66.x+pair66.y);
+ // Refraction displaces the exit point along the tangent by twice
+ // thickness times tan(theta in glass). Project the same reflected
+ // point at the observed depth into the actual stored camera.
+ vec2 tangent66=vec2(north66?-unit66.x:-unit66.z,unit66.y);
+ vec2 step66=.024*tangent66/ct66*tile66.zw/vec2(north66?9.:8.4,6.32);
+ vec2 back66=coord66+step66*(eye66/(eye66+distance66));
+ vec4 second66=textureLod(paneLightMap,clamp(back66,bounds66.xy,bounds66.zw),0.);
+ float overlap66=smoothstep(.93,1.,min(front66.a,second66.a));
+ // Opposite casework has the longest return through the slightly
+ // absorbing pane. Keep the front reflection and all outdoor light.
+ float west66=(1.-smoothstep(.35,.52,hit66.x))*smoothstep(.28,.67,hit66.y);
+ float south66=smoothstep(-.54,-.33,hit66.z)*smoothstep(.28,.67,hit66.y);
+ float case66=max(west66,south66)*(1.-smoothstep(.39,.77,mu66));
+ vec3 tint66=mix(vec3(1.),vec3(.84,.79,.61),case66);
+ vec3 sum66=mix(front66.rgb,second66.rgb*tint66,rear66*overlap66);
+ // Linen has a gentler shoulder at oblique viewing angles. Keep the
+ // moving direction, hem and projected location of the reflected lamps.
+ bool writing66=hit66.x>4.;
+ vec3 local66=hit66-(writing66?vec3(4.73,1.308,-4.12):vec3(3.151,1.1153,-3.022));
+ float linen66=(1.-smoothstep(.108,.144,abs(local66.y)))*
+  (1.-smoothstep(.19,.228,length(local66.xz)));
+ float shoulder66=smoothstep(.22,.81,sum66.r);
+ vec3 cloth66=writing66?vec3(.88,.91,.96):vec3(.665,.724,.832);
+ return sum66*mix(vec3(1.),cloth66,linen66*shoulder66);
+}
 vec4 readPane(vec2 uv,vec4 tile,vec4 pose,vec3 ray,float oldPulse,out vec3 hit49){
  vec2 at=tile.xy+tile.zw*uv;
  vec4 bounds=vec4(tile.xy+.5*panePx,tile.xy+tile.zw-.5*panePx);
@@ -64,8 +165,14 @@ vec4 readPane(vec2 uv,vec4 tile,vec4 pose,vec3 ray,float oldPulse,out vec3 hit49
  // reflected points by the hearth so that tungsten fixtures stay steady.
  hit49=vec3(pose.w*t/max(.001,1.-t),pixels,sampleLight.a);
  vec3 hit=vP+ray*hit49.x;
+ vec3 dir66=normalize(ray);
+ bool tall66=vP.z< -8.35||vP.x>8.98;
+ float slope66=max(length(dFdx(dir66)),length(dFdy(dir66)));
+ if(tall66)rgb=plate66(sampleLight,at,bounds,tile,dir66,hit,hit49.x,pose.w);
  float range=length((hit-vec3(.36,.45,-4.275))*vec3(.68,1.16,1.));
  rgb*=1.+2.15*(pulse-oldPulse)*(1.-smoothstep(.5,1.92,range));
+ if(tall66)rgb+=grate66(dir66,vec4(tile.xy+tile.zw*uv,delta),
+         vec4(law,pose.w,max(.003,abs(vP.z< -8.35?dir66.z:dir66.x))),bounds,slope66,sampleLight.a,rgb);
  return vec4(rgb,sampleLight.a)*weight;
 }
 // Two hits imply two possible projections in each capture. Compare

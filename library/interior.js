@@ -1442,6 +1442,11 @@ void main(){
    float bloom57=stain57/(inside57?1.228:1.167);
    col*=mix(1.,bloom57,inside57?.268:.604);
    r=clamp(r+.021*(1.-bloom57),.308,.652);
+   // Keep Blender's original 64-cube colour structure on the pulled
+   // arms. Increase separation where the saddle is stretched taut.
+   int grain66=int(vStyle.w*255.+.5);
+   if(grain66==142||grain66==68||grain66==170||grain66==96)
+    col*=1.+.53*clamp(tan57-.50,-.169,.161);
   }
  }
  // Match the base pigment of the engraved journal strips to the
@@ -2564,6 +2569,99 @@ void main(){
    field64=max(vec3(.105,.085,.071),fill64*mix(vec3(1.),vec3(1.02,.999,.962),seat64)*open64);
   }else field64=deskShadow(p,dusk);
  }
+ // The curved exterior, upper facings and rolls are separate skins.
+ // Select the baked finish ID before considering an angular response.
+ vec3 contact66=vec3(.019,.012,.006);
+ if(leather57){
+  int hide66=int(vStyle.w*255.+.5);
+  bool bend66=hide66==39||hide66==220;
+  bool rim66=hide66==202||hide66==244;
+  bool roll66=hide66==142||hide66==68;
+  if(bend66||rim66||roll66){
+   vec3 plane66=normalize(mix(receivingNormal,N,.33));
+   vec3 path66=reflect(-V,plane66);
+   float cosine66=clamp(dot(plane66,V),0.,1.);
+   if(bend66){
+    // A close linen cone intercepts the broad probe. The clear surface
+    // keeps a narrow glint. The broader return traverses dyed hide.
+    vec3 neck66=readingL-vec3(0.,.028,0.);
+    float run66=max(.09,length(neck66));
+    float along66=max(0.,dot(path66,neck66)/run66);
+    float occult66=smoothstep(.05,.68,dot(plane66,neck66)/run66)
+      *smoothstep(.14,.94,along66)*(1.-smoothstep(.55,1.06,run66));
+    vec3 tint66=min(vec3(1.),col/max(.008,col.r));
+    specL*=mix(vec3(1.),tint66,.65*occult66);
+    contact66=mix(contact66,tint66*.0215,.95*occult66);
+   }
+   if(bend66||rim66){
+    // The crown sees a cool sky dome at grazing angles. Transfer some
+    // energy from the stained substrate into the clear top coat.
+    float sky66=day*smoothstep(.55,.94,plane66.y)*(1.-smoothstep(.11,.62,cosine66));
+    float open66=.34+.66*max(vAccess.g,vAccess.b);
+    diffuse*=1.-.395*sky66*open66;
+    specL+=sky*vec3(.56,.664,1.)*(.0275*sky66*open66/(.094+spec.r));
+   }
+   if(roll66){
+    // Lower aperture of the reading shade at 1.0043 m. Project its
+    // 198 mm radius on the actual reflected ray without a horizon divide.
+    vec3 mouth66=readingL-vec3(0.,.1057,0.);
+    float rise66=max(0.,path66.y);
+    float radial66=length(mouth66.xz*rise66-path66.xz*mouth66.y);
+    float width66=.009+(.092+.45*r*r)*max(.065,abs(mouth66.y));
+    float circle66=1.-smoothstep(.198*rise66-width66,.198*rise66+width66,radial66);
+    float face66=smoothstep(.02,.20,rise66)*smoothstep(.00,.119,mouth66.y);
+    float pearl66=circle66*face66*keyLight.b*smoothstep(.055,.42,cosine66);
+    specL+=vec3(1.,.739,.461)*(.146*pearl66/(.068+spec.r));
+    // The hearth opening and the lit underside of the adjacent table
+    // travel across the outer curve as the sightline turns downward.
+    float over66=max(0.,dot(path66,normalize(fire)));
+    float flame66=smoothstep(.862,.996,over66)*keyLight.a*firePower*hearthMask;
+    float floor66=(1.-smoothstep(-.56,-.025,path66.y))
+      *smoothstep(.01,.32,cosine66)*(1.-smoothstep(.45,.92,cosine66));
+    specL+=(vec3(.114,.088,.061)*floor66+vec3(.198,.083,.033)*flame66)*(.3+.7*keyLight.b);
+   }
+  }
+ }
+ // The facing tobacco and cognac chairs have identical 420 mm
+ // arm centres. Their panels share neither the sofa nor chess trim.
+ if((k==4||k==6)&&abs(p.z+6.15)<.586&&p.y>.107&&p.y<1.025
+    &&min(abs(p.x-4.8),abs(p.x-7.86))<.510){
+  int batch66=int(vStyle.w*255.+.5),finish66=int(vStyle.r*255.+.5);
+  if(k==6&&axis>1.9&&axis<2.1){
+   bool nail66=finish66==77&&(batch66==29||batch66==144);
+   bool stud66=finish66==102&&(batch66==1||batch66==116);
+   if(nail66||stud66){
+    // Dark collars cover the shanks. Preserve the small moving metal glint.
+    specL*=nail66?.475:.397;
+    diffuse*=.684;
+   }
+  }
+  if(k==4&&vUV.x<-.5){
+   bool seat66=finish66==108&&(batch66==85||batch66==200);
+   if(arm60&&finish66==102){
+    // Light returned through the unoccluded upper hemisphere of the
+    // roll. The receiver and its reflection must clear the turned edge.
+    vec3 arch66=normalize(mix(receivingNormal,N,.26));
+    vec3 ray66=reflect(-V,arch66);
+    float high66=smoothstep(.082,.58,V.y)*smoothstep(-.45,.39,ray66.y);
+    float crest66=smoothstep(.04,.75,arch66.y)*(.34+.66*max(vAccess.g,vAccess.b));
+    float body66=high66*day*crest66*smoothstep(.035,.36,dot(V,arch66));
+    vec3 shell66=mix(min(vec3(1.),col/max(.01,col.r)),sky,.221);
+    specL+=shell66*(.065*body66/(.091+spec.r));
+   }
+   if(seat66){
+    // Interreflection between adjacent rolls of the pressed leather.
+    // Keep contact at each button and the printed edge of the facing.
+    float pull66=smoothstep(.075,.433,vAccess.r)*(1.-smoothstep(.47,.849,vAccess.r));
+    diffuse+=col*vec3(.117,.121,.129)*(day*pull66);
+   }
+   if(finish66==108&&(batch66==57||batch66==172)){
+    float turn66=.78+.22*max(0.,receivingNormal.y);
+    diffuse*=1.-turn66*mix(.024,.241,dusk);
+    specL*=1.-turn66*mix(.047,.277,dusk);
+   }
+  }
+ }
  vec3 rgb=diffuse*(1.-metal*.69)+specL*spec*ao*(1.08-.66*r)*brassFactor;
  // Each hood opens downward and sits close to the much darker walnut.
  // Intersect the cone from the varnish with its actual diffuser. Integrate
@@ -3002,7 +3100,55 @@ void main(){
    float surface53=clamp(col.g/max(.005,vMatter.g)-.835,-.46,.49);
    float flow53=1.+(slate53?.55:.592)*surface53;
    vec3 tint53=slate53?vec3(.439,.134,.037):vec3(.436,.133,.036);
-   rgb+=tint53*bright53*flow53*lobe*ao*firePower/(.457+dot(fire,fire));
+   // The grate sits above the slate. Integrate its long lower edge
+   // separately from the reflected image of the flame. This line of
+   // radiation reaches the stone immediately in front of the threshold
+   // even where the back of the log occludes the tall flame.
+   float reach66=max(.0,p.x-.438);
+   float lateral66=abs(p.z+4.275);
+   float visibility66=ao*smoothstep(.814,.984,receivingNormal.y);
+   float sun66=1.-dusk;
+   if(slate53){
+    float rr66=reach66*reach66+.0076;
+    vec2 field66=vec2(lateral66+.414,lateral66-.414);
+    vec2 ends66=field66*inversesqrt(vec2(rr66)+field66*field66);
+    float mouth66=.5*(ends66.x-ends66.y);
+    float bed66=(.0076/rr66)*mouth66*smoothstep(.412,.454,p.x);
+    float outer66=(1.-smoothstep(.493,.766,lateral66));
+    float softness66=1.-smoothstep(.024,.165,reach66);
+    vec3 footing66=vec3(.073,.026,.008)*bed66*mix(1.,firePower,.61);
+    vec3 sill66=vec3(.037,.031,.025)*sun66*outer66*(.13+.87*softness66);
+    float nearPier66=smoothstep(.286,.433,lateral66)*(1.-smoothstep(.535,.735,lateral66));
+    // Diffuse return beneath the pale, rounded mouth of the surround.
+    vec3 scatter66=vec3(.015,.007,.0035)*nearPier66*(.145+1.58*softness66)*mix(1.,firePower,.29);
+    rgb+=1.*visibility66*(footing66+sill66+scatter66);
+   }
+   // Slate is honed. A wider lobe puts less of the image into the
+   // bright core. On oiled planks the tall, faint shoulder of the
+   // source survives beyond the sharply reflected ember bed.
+   vec2 delta66=image-vec2(.444+curl,curl);
+   float view66=smoothstep(.019,.38,-ray.x);
+   if(slate53){
+    vec2 rim66=delta66/(vec2(.254,.419)+t*r*vec2(.38,.24));
+    float tail66=view66*exp(-dot(rim66,rim66));
+    float lift66=mix(.259,.165,sun66);
+    float widen66=1.-smoothstep(.303,.556,abs(delta66.y));
+    vec3 ash66=mix(vec3(.351,.116,.042),vec3(.291,.104,.065),sun66);
+    vec3 direct66=tint53*lobe*(1.-lift66*widen66);
+    float wing66=smoothstep(.29,.475,abs(delta66.y));
+    direct66+=ash66*tail66*mix(.181,.295,wing66);
+    vec3 spall66=vec3(.016,.008,.004)*smoothstep(.237,.39,reach66);
+    rgb+=spall66*visibility66*tail66;
+    rgb+=mix(tint53*lobe,direct66,1.)*bright53*flow53*ao*firePower/(.457+dot(fire,fire));
+   }else{
+    vec2 oil66=(delta66-vec2(.322,0.))/(vec2(.266,.245)+t*r*vec2(.63,.332));
+    float plume66=exp(-dot(oil66,oil66))*view66;
+    float high66=smoothstep(.409,.855,image.x);
+    float hot66=mix(.043,.226,high66)*mix(1.,.58,sun66);
+    float feather66=plume66*hot66;
+    vec3 upper66=vec3(.413,.126,.026)*feather66;
+    rgb+=(tint53*lobe+1.*upper66)*bright53*flow53*ao*firePower/(.457+dot(fire,fire));
+   }
    if(k==1&&abs(p.y-.009)<.000409&&p.x<2.55){
     // The ash bed and opening also illuminate the dyed wood itself.
     // Diffuse light stays with the boards as the reflected image travels.
@@ -3027,7 +3173,7 @@ void main(){
    rgb+=vec3(.439,.14,.034)*lobe*ao*firePower/(.457+dot(fire,fire));
   }
  }
- if(k==4)rgb+=vec3(.019,.012,.006)*pow(max(0.,dot(N,normalize(V+normalize(readingL)))),9.)*ao/(.29+dot(readingL,readingL));
+ if(k==4)rgb+=contact66*pow(max(0.,dot(N,normalize(V+normalize(readingL)))),9.)*ao/(.29+dot(readingL,readingL));
  // The raised pile of the oatmeal lounge kilim receives its light
  // from the same room field as the knots. The fibre tips still have
  // their own angular sheen, but cannot light a dark corner unaided.

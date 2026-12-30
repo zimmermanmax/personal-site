@@ -203,6 +203,43 @@ export function finishLighting(shader,hour,held,pressed,frame){
     shader.uniforms.bookProbes=ready;
   }
   shader.fragmentShader=(held?'uniform mat3 bindingRoom; uniform vec3 bindingReach; varying vec3 vHandOffset;\n':varying+desk.glsl+shelfLightCode)+optics+probe+'\n'+shader.fragmentShader;
+
+  const printed66=!held&&pressed&&shader.fragmentShader.includes('vec2 distEdge=');
+  if(printed66){
+    // Separate dye absorption from the specular and metallic print masks.
+    // Use the plate's own physical axes in either level of detail.
+    const lightStock66=`
+      vec2 size66=abs(vBindingSize.zw);
+      vec2 ax66=dFdx(vCaseUV),ay66=dFdy(vCaseUV);
+      vec2 px66=max(abs(ax66)+abs(ay66),vec2(.00001));
+      vec2 margin66=min(vCaseUV,1.-vCaseUV)/px66;
+      float guard66=smoothstep(.50,1.74,min(margin66.x,margin66.y))*step(0.,vBindingSize.w);
+      vec2 h66=ax66*size66, v66=ay66*size66;
+      float pitch66=max(length(h66),length(v66));
+      float distant66=guard66*smoothstep(.00046,.00218,pitch66);
+      float narrow66=1.-smoothstep(.041,.072,size66.x);
+      float area66=abs(h66.x*v66.y-h66.y*v66.x);
+      float tilt66=smoothstep(1.025,1.30,(dot(h66,h66)+dot(v66,v66))/max(2.*area66,1.e-9));
+      vec3 lum66=vec3(.2126,.7152,.0722);
+      // For pale printing on a dark ground the opaque ink sits on top
+      // of the cloth. Dark ink sinks into lighter stock. Preserve that
+      // original imprint, transitioning smoothly through middle grey.
+      float dye66=dot(lum66,vBindingDye);
+      float ground66=1.-smoothstep(.158,.292,dye66);
+      float reverse66=ground66*distant66;
+      float spread66=.074+.104*narrow66+.158*tilt66;
+      float step66=1.+spread66*reverse66;
+      vec4 sampledDiffuseColor=textureGrad(map,vMapUv,step66*dFdx(vMapUv),step66*dFdy(vMapUv));
+      float ink66=dot(lum66,sampledDiffuseColor.rgb);
+      float delta66=(ink66-dye66)/(.030+ink66+dye66);
+      float press66=mix(.193,.124,smoothstep(-.23,.28,delta66));
+      float shoulder66=.016*(1.-smoothstep(.03,.19,dye66))*(1.-smoothstep(.0,.5,delta66));
+      fibre66+=reverse66*(shoulder66-press66*delta66);
+    `;
+    const map66=THREE.ShaderChunk.map_fragment.replace(
+      'vec4 sampledDiffuseColor = texture2D( map, vMapUv );',lightStock66);
+    shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>','float fibre66=1.;\n'+map66);
+  }
   shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
   {
     ${held?`
@@ -230,6 +267,7 @@ export function finishLighting(shader,hour,held,pressed,frame){
     ${held?`
       // A soft inspection key keeps both the front and reverse legible.
       outgoingLight*=mix(vec3(.98,.982,.995),vec3(1.,.953,.886),bindingHour);`:`
+      vec3 stripReturn66=vec3(0.);
       vec3 uncovered65=vec3(1.);
       stacked=abs(vBookLight.w)<.05;
       if(stacked){
@@ -344,7 +382,7 @@ export function finishLighting(shader,hour,held,pressed,frame){
         // The wide reading lamp opposite projects onto the lower courses.
         float sconce=1.-smoothstep(.11,1.52,abs(loc.z+2.905));
         gain+=vec3(.096,.076,.056)*sconce*(1.-smoothstep(1.85,3.20,loc.y))*mix(1.,.205,bindingHour);
-        gain*=shadow;
+        gain*=shadow${printed66?'*fibre66':''};
         if(west){
           // Broad indirect return from the pale chimney and the floor.
           // The gallery screens the first bay. The opposite pilaster and
@@ -376,6 +414,18 @@ export function finishLighting(shader,hour,held,pressed,frame){
         // concentrates light on the narrow band under its centre.
         float centreOfBeam=1.-smoothstep(.184,.447,abs(lampVector.x));
         galleryDiffuse=vec3(1.,.775,.563)*flux*mix(.378,.078,bindingHour)*(1.+1.78*centreOfBeam);
+
+        // A finite close strip illuminates rough stock outside the sharp
+        // lobe. Keep the restrained dielectric return separate from foil.
+        // The 500 mm reflector has a 40 mm breadth and faces down the case.
+        float near66=1.-smoothstep(.045,.230,lampVector.y);
+        float foot66=smoothstep(.269,.335,lampVector.y);
+        float wash66=.118+.489*near66+.206*foot66;
+        vec3 broad66=min(material.specularColor,vec3(.053))*wash66;
+        // Keep the 40 mm soft centre and roll off toward the strip ends.
+        float centre66=1.-smoothstep(.020,.25,abs(lampVector.x));
+        float emitter66=flux*.378*mix(1.,3.96/18.,bindingHour)*(1.+1.78*centreOfBeam);
+        stripReturn66=vec3(1.,.82,.60)*emitter66*broad66*visibility*(.68+.95*centre66);
         lampVector.x-=clamp(lampVector.x,-.25,.25);
         gallerySpec=falloff*bookShade(lampVector,bookN,axis,alpha,.035).y;
       }
@@ -408,7 +458,7 @@ export function finishLighting(shader,hour,held,pressed,frame){
       }`:''}
     outgoingLight+=material.diffuseColor*gain*transmission.x;
     outgoingLight*=exposure;
-    outgoingLight+=galleryDiffuse*material.diffuseColor;
+    outgoingLight+=galleryDiffuse*material.diffuseColor${held?'':'+stripReturn66'};
     spec+=vec3(1.,.775,.563)*gallerySpec*mix(2.56,.602,bindingHour);
     outgoingLight+=spec*fresnel*polish*visibility*transmission.x*lip;
     outgoingLight*=envelope;
