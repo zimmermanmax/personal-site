@@ -73,8 +73,31 @@ vec3 transmit(vec3 p,vec3 V,vec3 N,vec3 reflectedColor,float fresnel){
  float cylinder=smoothstep(.033,.070,axial)*(1.-smoothstep(.462,.513,axial))+smoothstep(.603,.622,axial);
  if(!lens)tangent-=cylinder*axis*dot(axis,tangent);
  vec3 exitN=normalize(N+(lens?-1.:1.)*path*tangent/radius);
+ // The cylindrical barrel and the rolled end have different principal
+ // curvatures. Only the final roll turns as tightly as a 9 mm radius.
+ vec3 across63=cross(axis,N);
+ across63*=inversesqrt(max(.00001,dot(across63,across63)));
+ vec3 turn63=cross(N,across63);
+ float heel63=1.-smoothstep(.014,.058,axial);
+ float roll63=smoothstep(.681,.696,axial);
+ float shoulder63=smoothstep(.467,.536,axial)*(1.-smoothstep(.555,.600,axial));
+ float arc63=109.*roll63+8.9*shoulder63+12.8*heel63;
+ float side63=length(cross(axis,N))/max(.035,radius);
+ vec3 slope63=turn63*(arc63*dot(turn63,bend))+across63*(side63*dot(across63,bend));
+ if(!lens)exitN=normalize(N+path*slope63);
  vec3 outRay=refract(bend,exitN,1.513);
  float internal=1.-smoothstep(.002,.04,dot(outRay,outRay));
+ // Snell's discriminant goes through zero continuously while the GLSL
+ // transmitted vector switches between zero and unit length. Integrate
+ // that boundary over the pixel before displacing the existing copy.
+ float d63=dot(bend,exitN);
+ float discriminant63=1.-(1.513*1.513)*(1.-d63*d63);
+ float spread63=clamp(.015+.63*fwidth(discriminant63),.015,.164);
+ if(!lens){
+  float leave63=smoothstep(.0,spread63,discriminant63);
+  internal=1.-leave63;
+  outRay=mix(-V,outRay,leave63);
+ }
  float beyond=lens?.008:radius*mix(.48,1.06,incidence);
  vec3 travel=bend*path+outRay*beyond;
  vec3 dp=mat3(viewMatrix)*travel,v=mat3(viewMatrix)*(-V);
@@ -104,6 +127,41 @@ vec3 transmit(vec3 p,vec3 V,vec3 N,vec3 reflectedColor,float fresnel){
  if(!lens)reflectedColor*=mix(.93,.739,dusk)*(1.-.279*edge57);
  if(!lens)density*=1.-.21*dusk*barrel;
  through*=exp(-density*thickness);
+ if(!lens){
+  // Loss on the return path through the second wall. Keep the direct
+  // picture-light and fire highlights on the first surface.
+  float skim63=1.-smoothstep(.064,.431,incidence);
+  float view63=.16+.84*(1.-dusk);
+  float wall63=smoothstep(.036,.078,axial);
+  float edge63=skim63*wall63;
+  through*=1.-edge63*vec3(.122,.152,.197)*(.50+.50*view63);
+  reflectedColor*=1.-(.171*edge63+.205*internal*wall63)*(.43+.57*view63);
+  // Slightly stronger colour separation in the second glass wall
+  // on the north side. The heavy, dark heel keeps its original tint.
+  float sky63=smoothstep(.18,.88,-outRay.z)*barrel*wall63*(1.-dusk);
+  through*=vec3(1.)-sky63*vec3(.018,.049,.093);
+  if(axial>.673){
+   // Test the refracted segment against the measured cork. It enters
+   // at 688.8 mm and flares under the rolled lip, with a 38.1 mm radius.
+   vec3 at63=p-vec3(3.02727,.959282,-4.076762)+path*bend;
+   float s63=dot(at63,axis);
+   vec3 q63=at63-axis*s63;
+   float along63=dot(outRay,axis);
+   vec3 r63=outRay-axis*along63;
+   float axis63=along63<0.?min(-.001,along63):max(.001,along63);
+   vec2 ends63=(vec2(.6888,.7549)-s63)/axis63;
+   float a63=max(0.,min(ends63.x,ends63.y));
+   float b63=max(a63,max(ends63.x,ends63.y));
+   float nearest63=clamp(-dot(q63,r63)/max(.00001,dot(r63,r63)),a63,b63);
+   float bore63=length(q63+nearest63*r63);
+   float cork63=(1.-smoothstep(.0351,.0406,bore63))*(1.-smoothstep(.091,.144,nearest63));
+   float pressure63=smoothstep(.687,.703,axial);
+   float seat63=pressure63*(.462+.183*cork63+.135*alignment);
+   float rollLoss63=seat63*mix(.973,.826,dusk);
+   through*=vec3(1.)-vec3(1.,.947,.842)*rollLoss63;
+   reflectedColor*=1.-.443*seat63;
+  }
+ }
  vec3 ray=reflect(-V,N);
  vec3 desk=normalize(vec3(4.73,1.24,-4.12)-p),side=normalize(vec3(3.15,1.10,-3.021)-p);
  float flash=pow(max(0.,dot(ray,desk)),239.)+pow(max(0.,dot(ray,side)),174.);

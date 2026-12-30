@@ -56,6 +56,7 @@ export function createSnowfall(scene, roofTriangles, terrainTriangles) {
     uniforms:{dusk,viewport,inFlight61:{value:0}},
     vertexShader: /* glsl */`
       uniform vec4 viewport;
+      varying vec3 mass63;
       uniform float inFlight61;
       attribute float flake;
       attribute vec3 centre;
@@ -65,6 +66,7 @@ export function createSnowfall(scene, roofTriangles, terrainTriangles) {
       varying float lateral61;
       void main(){
         lateral61=0.;
+        mass63=vec3(1.,0.,0.);
         vec4 eye=modelViewMatrix*vec4(centre,1.);
         float d=length(eye.xyz),depth=max(.38,-eye.z);
         if(eye.z>=-.25||d>=23.||flow.w<=0.){
@@ -89,6 +91,15 @@ export function createSnowfall(scene, roofTriangles, terrainTriangles) {
           lateral61=.774596669*trail/sqrt(width2);
           extent.x=extent.y+.516397779*trail;
           energy=diameter*diameter/width2;
+          // The projected second moment of a round tumbling ice plate is
+          // diameter squared over 24 along each axis. Keep the aperture
+          // fixed and redistribute exactly the same integrated radiance.
+          float slope63=.277234664*energy;
+          // The second basis term fits the projected plate convolved
+          // with the sensor response. Its mass and variance are zero.
+          float bend63=energy*(.008459+energy*(-.102339+energy*(-.121436+energy*.202414)));
+          mass63=vec3(1.-.991435196*slope63+1.757850364*bend63,
+            slope63-3.717312505*bend63,bend63);
         }
         opacity=(.48+.23*flake)*energy*(1.-smoothstep(11.,23.,d))*
           smoothstep(.35,1.14,d)*smoothstep(.25,.58,-eye.z)*flow.w;
@@ -102,9 +113,12 @@ export function createSnowfall(scene, roofTriangles, terrainTriangles) {
       }`,
     fragmentShader: /* glsl */`
       uniform float dusk;
+      varying vec3 mass63;
       float point61(vec2 uv){
         float r2=dot(uv,uv);
-        return exp(-3.76*r2)*(1.-smoothstep(1.40,2.25,r2));
+        float t63=3.76*r2;
+        float gain63=mass63.x+t63*(mass63.y+t63*mass63.z);
+        return gain63*exp(-t63)*(1.-smoothstep(1.40,2.25,r2));
       }
       varying float opacity;
       varying vec2 xy;

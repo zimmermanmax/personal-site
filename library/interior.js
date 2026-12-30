@@ -1033,6 +1033,31 @@ void main(){
    r=mix(r,clamp(vStyle.r+.012-dye61*.264-.041*bead61,.275,.53),strength61);
    nudge*=1.-.49*strength61;
   }
+  // Upper raised panels use the actual figured plank at each mitre.
+  // The staggered widths follow the opening and the two end stiles.
+  if(k==2&&vUV.x< -6.5&&vUV.x> -8.5){
+   vec2 local63=vUV+vec2(8.,0.);
+   float field63=textureGrad(original,local63,sx60,sy60).r;
+   float coverage63=1.-smoothstep(.024,.09,max(length(sx60),length(sy60)));
+   float body63=(field63-128./255.)*(255./415.)*coverage63;
+   float h63=p.y,y63=-p.z;
+   float l63=max(min(y63-3.098,3.549-y63),min(y63-5.001,5.422-y63));
+   float end63=smoothstep(-.06,0.,l63);
+   float rim63=min(max(l63,min(y63-3.611,4.939-y63)),min(h63-3.431,5.784-h63));
+   if(h63<3.431)rim63=3.299-h63;
+   float slab63=smoothstep(.070,.081,rim63);
+   float lip63=smoothstep(.035,.04,rim63)*(1.-slab63);
+   float fillet63=1.-smoothstep(.033,.037,rim63);
+   float joint63=1.-smoothstep(.001,.007,abs(rim63));
+   float mean63=.707+end63*slab63*.049+.112*lip63-.048*fillet63-.046*joint63;
+   if(h63>3.299&&h63<3.431)mean63=.73;
+   vec3 slope63=mix(vec3(1.86,1.9,1.67),vec3(2.19,2.38,1.89),slab63);
+   vec3 walnut63=vec3(1.)+.73*(body63*slope63+max(body63,0.)*vec3(1.28,1.375,1.03));
+   float amount63=.90*smoothstep(.39,.90,abs(receivingNormal.x));
+   col=mix(col,mean63*vMatter*vec3(1.,1.027,.98)*max(walnut63,vec3(.40)),amount63);
+   r=mix(r,clamp(vStyle.r+.014-.304*body63-.037*fillet63,.287,.535),amount63);
+   nudge*=1.-.5*amount63;
+  }
   col*=k==1?mix(vec3(.687,.682,.669),vec3(.734,.695,.66),dusk):vec3(.94,1.,1.096);
   if(k==2){
    float backlit=max(smoothstep(8.143,8.326,-p.z),smoothstep(8.83,8.95,p.x));
@@ -1346,6 +1371,28 @@ void main(){
  float ao=mix(.098,1.,smoothstep(.069,1.063,vAccess.x));
  float shade=N.y>.58?grounding(p):1.;
  if(shade<.999)ao=mix(ao,1.,.42)*max(.077,pow(shade,1.94));
+ // The thin score pad and felt clock base have their own contact
+ // shadows. The diffuse transport already includes their silhouettes.
+ // Confine the extra darkening to the turn of the paper and felt.
+ if(board55&&receivingNormal.y>.99&&p.y>.7499&&square55.y<.18&&square55.x>.303){
+  bool score63=p.x>2.65;
+  vec2 local63=p.xz-(score63?vec2(3.023,-6.951):vec2(2.274,-6.95));
+  if(score63)local63=mat2(.999048,.043619,-.043619,.999048)*local63;
+  vec2 extent63=score63?vec2(.052,.084):vec2(.0415,.1055);
+  vec2 df63=abs(local63)-extent63;
+  float dist63=length(max(df63,vec2(0.)))+min(0.,max(df63.x,df63.y));
+  float width63=min(length(dx56),length(dy56));
+  float resolved63=1.-smoothstep(.0027,.0067,width63);
+  float lip63=.0011+min(.005,.44*width63);
+  float seat63=smoothstep(-.001-lip63,(score63?.0023:.008)+lip63,dist63);
+  float release63=1.-smoothstep(.014,.055,dist63);
+  // Only the front of the clock looks out onto the lit score pad.
+  // The far edge remains in shadow beneath the overhanging case.
+  if(!score63)release63*=smoothstep(.029,.043,local63.x)*(1.-smoothstep(.096,.116,abs(local63.y)));
+  float target63=score63?(.616+.372*seat63)*(.931+.069*shade):
+                         (.389+.593*seat63)*(.84+.16*shade);
+  ao=mix(ao,clamp(target63,ao,3.*ao),resolved63*release63);
+ }
  bool lifted=k>=32&&p.x>.39;
  bool signedBall=k==32||k==33||k==38;
  if(lifted)ao=mix(ao,1.,signedBall?.78:.26);
@@ -1711,6 +1758,54 @@ void main(){
    specL+=reflectLight*1.48;
    specL+=sky*day*paneLight(p,hRay,r)*.97;
    spec+=vec3(.021)*(1.-edge);
+  }
+ }
+ // Satin shellac. The 14 mm roundover sees a continuous arc of the
+ // tall panes. Its angular footprint widens with the projected pixel.
+ if(board55&&p.y>.681){
+  float pitch63=min(length(dx56),length(dy56));
+  float edge63=max(square55.x,square55.y);
+  float arc63=smoothstep(.433,.438,edge63)*smoothstep(.731,.739,p.y);
+  float polish63=1.-smoothstep(.0029,.0081,pitch63);
+  if(arc63>.001){
+   vec3 dir63=normalize(mix(receivingNormal,N,.24));
+   vec3 ray63=reflect(-V,dir63);
+   float cone63=.105+.37*r*r+min(.36,32.*pitch63);
+   float north63=metalWall42(8.409+p.z,p.xy,vec3(ray63.xy,-ray63.z),1.8,5.,cone63)*vAccess.g;
+   float east63=metalWall42(9.009-p.x,vec2(-p.z,p.y),vec3(-ray63.z,ray63.yx),2.1,4.,cone63)*vAccess.b;
+   float glass63=min(1.,north63+east63);
+   // The cool part of the reflected cone clears the chairs and
+   // muntins at its crown. The underside sees warmer floor return.
+   float high63=smoothstep(.29,.80,ray63.y);
+   float open63=.27+.73*smoothstep(.31,.87,dir63.y);
+   float end63=abs(dir63.x);
+   float turn63=arc63*(.4+.6*polish63);
+   float glazing63=glass63*(.144+.851*high63);
+   float origin63=smoothstep(-.04,.44,-dir63.z);
+   float blocked63=smoothstep(-.11,.56,dir63.z);
+   specL*=1.-turn63*(.19+.42*origin63+.13*blocked63);
+   specL+=vec3(.253,.631,1.)*day*turn63*glazing63*open63*(.471+.557*end63);
+   // End grain on the radius faces the east windows. Keep the
+   // longitudinal face next to the upholstered player in the shade.
+   float eastEnd63=smoothstep(.31,.82,dir63.x);
+   float waist63=smoothstep(.12,.56,dir63.y)*(1.-smoothstep(.74,.97,dir63.y));
+   diffuse*=1.+turn63*(.206*eastEnd63*waist63-.089*blocked63-.061*origin63);
+  }
+  // Bound the first-surface return at a low angle. The room probe
+  // and the traced contacts still replace the light behind the men.
+  float grazing63=(1.-smoothstep(.18,.566,V.y))*smoothstep(.965,.994,receivingNormal.y);
+  specL*=1.-.283*grazing63;
+  if(receivingNormal.y>.994&&p.y>.7499&&square55.y<.16&&p.x>2.319&&p.x<2.363){
+   // A diffuse return from the two enamel dials only where the
+   // eye's ray really points through their 68 mm circles.
+   float d63=max(.015,-rayToCourt.x);
+   float t63=(p.x-2.3127)/d63;
+   vec2 face63=p.yz+rayToCourt.yz*t63-vec2(.8202,-6.95);
+   face63.y=abs(face63.y)-.0517;
+   float spread63=.0063+.251*t63;
+   float area63=1.-smoothstep(.034-spread63,.034+spread63,length(face63));
+   area63*=smoothstep(.05,.48,d63)*(.034/(.034+spread63));
+   specL+=vec3(.74,.608,.367)*day*area63*polish63;
   }
  }
  // The playing surface is 1 mm above the walnut table. Reuse the
@@ -2957,6 +3052,11 @@ void main(){
   }else if(k==2&&run57>.688&&abs(vStyle.a-.780392)<.0019){
    float bevel57=1.-smoothstep(.0,.008,abs(run57-.704));
    rgb*=vec3(.993,.974,.955)*(1.-.168*bevel57);
+   // Dark compression where the cork seals against the 37 mm bore.
+   // The exposed end has the softer, sanded finish of the stopper.
+   float compressed63=1.-smoothstep(.703,.713,run57);
+   float end63=smoothstep(.742,.756,run57);
+   rgb*=1.-.264*compressed63-.071*end63;
   }
  }
  // Open journal. The ruled leaves lie across the fold, with the
@@ -3063,6 +3163,48 @@ function throwArc(x,y){
 // Four inside-out wooden carvings have irradiance from inside the stock.
 // Orient the indexed shells outward, retaining the original UVs and picks.
 // Ears, manes, eyes and turned plinths are separate outward components.
+// The 900 mm top has a 14 mm quarter-round. Its two flat bevel normals
+// used to turn 45 degrees in one pixel. Reconstruct the radial normal
+// above the rail, then join the two light samples at each shared seam.
+function tableLip63(geo,record){
+ if(record.id!==31)return;
+ if(record.n!==75518||record.z!==392592||record.area!=='chess')throw Error('Unexpected chess tabletop');
+ const a=geo.attributes,p=a.position.array,n=a.normal.array;
+ if(!(n instanceof Int8Array))throw Error('Unexpected tabletop normal width');
+ const joins=new Map();
+ for(let i=0;i<1516;i++){
+  const k=i*3,x=p[k]-2.65,y=p[k+1]-.736,z=p[k+2]+6.95;
+  if(y<-.00006||Math.max(Math.abs(x),Math.abs(z))<.43594)continue;
+  const nx=Math.sign(x)*Math.max(0,Math.abs(x)-.436);
+  const nz=Math.sign(z)*Math.max(0,Math.abs(z)-.436);
+  const ny=Math.max(0,y),f=127/Math.hypot(nx,ny,nz);
+  // At the tangent, the adjacent plane owns the incident light.
+  // Between tangents both facets contribute in linear light.
+  const weight=ny>.01395?(n[k+1]===127?1:0):ny<.00006?(n[k+1]===0?1:0):1;
+  const key=p[k]+','+p[k+1]+','+p[k+2];
+  if(!joins.has(key))joins.set(key,[]);
+  joins.get(key).push([i,weight]);
+  n[k]=Math.round(f*nx);n[k+1]=Math.round(f*ny);n[k+2]=Math.round(f*nz);
+ }
+ for(const list of joins.values()){
+  if(list.length<2)continue;
+  let total=list.reduce((sum,m)=>sum+m[1],0);
+  if(!total){total=list.length;for(const m of list)m[1]=1;}
+  for(const name of ['accessibility','fieldSky','fieldLamp','warmth','bounce']){
+   const attr=a[name],values=attr.array,stride=attr.itemSize;
+   const square=name==='fieldSky'||name==='fieldLamp'||name==='bounce';
+   for(let c=0;c<stride;c++){
+    let integrated=0;
+    for(const [i,w] of list){
+     const v=values[i*stride+c];
+     integrated+=w*(square?v*v:v);
+    }
+    const mean=integrated/total,code=Math.round(square?Math.sqrt(mean):mean);
+    for(const [i] of list)values[i*stride+c]=code;
+   }
+  }
+ }
+}
 function orientKnights55(geo,record){
  if(record.id!==31)return;
  if(record.area!=='chess'||record.n!==75518||record.z!==392592)throw Error('Unexpected carving layout');
@@ -3238,6 +3380,39 @@ async function grain61(){
  tex.needsUpdate=true;
  return tex;
 }
+// Three raised fields over the mantel. The lower panel is behind
+// the painting. Only its top moulding, shoulder and rail are visible.
+function panels63(geo,record,img){
+ if(!img||record.tex!=='body'||record.group!=='static')return false;
+ const {id,area,n}=record;
+ const cuts=id===21&&area==='upper00'&&n===117367?[[97146,101186]]:
+   id===22&&area==='upper01'&&n===55092?[[17262,17690],[19247,20732],[22532,34525]]:null;
+ if(!cuts)return false;
+ const {pigment,position,uv}=geo.attributes;
+ const color=pigment.array,points=position.array;
+ for(let j=3;j<color.length;j+=4)if(color[j]>7)return false;
+ // Ignore the extra beads, reading light and vertical separators.
+ for(const [a,b] of cuts)for(let j=a;j<b;j++){
+  if(color[4*j+3]!==2||points[3*j]>.222||points[3*j+1]<3.224||
+     Math.abs(points[3*j+2]+4.26)>1.163)return false;
+ }
+ for(const [a,b] of cuts)for(let j=a;j<b;j++){
+  uv.setXY(j,-8.+(-points[3*j+2]-3.06)/2.4,(points[3*j+1]-1.41)/4.8);
+ }
+ return true;
+}
+async function mantel63(){
+ const raw=await packedBytes('mantel63.bin');
+ if(raw.length!==768*1536)throw Error('Mantel wood dimensions');
+ const grain=new THREE.DataTexture(raw,768,1536,THREE.RedFormat);
+ grain.minFilter=THREE.LinearMipmapLinearFilter;
+ grain.magFilter=THREE.LinearFilter;
+ grain.generateMipmaps=true;
+ grain.anisotropy=4;
+ grain.name='Walnut above the chimney';
+ grain.needsUpdate=true;
+ return grain;
+}
 async function rolledStock60(){
  const bytes=await packedBytes('rolled60.bin');
  if(bytes.length!==847760||bytes[0]!==85||bytes[1]!==86||bytes[2]!==54||bytes[3]!==48)throw Error('Leather packet');
@@ -3345,6 +3520,7 @@ export async function loadInterior(meta,manifest,rig,progress){
  }
  const leather60=rolledStock60().catch(()=>null);
  const wood61=grain61().catch(()=>null);
+ const upper63=mantel63().catch(()=>null);
  const textures=Promise.all([indirect().then(r=>all.indirectMap=r),...Object.entries(meta.images).map(([name,file])=>pic(name,base+file)),pic('kilims','./assets/light30/kilims.png'),pic('penumbra','./assets/light30/contact.png'),probes()]);
  const rail=root.userData.railPosition={value:7.60};
  // Link the shadows to the same two transforms that pickup changes.
@@ -3388,9 +3564,10 @@ export async function loadInterior(meta,manifest,rig,progress){
  }).catch(error=>{console.warn('Using room fill light',error);return null;});
  const props=packedBytes('keepsakes.bin');
  const jobs=Array.from({length:meta.parts},(_,i)=>packedBytes(i));
- const [projection,bounceField,stock60,walnut61]=await Promise.all([lamps,transport,leather60,wood61]);let first=0;
+ const [projection,bounceField,stock60,walnut61,panel63]=await Promise.all([lamps,transport,leather60,wood61,upper63]);let first=0;
  if(stock60)all.rolled60=stock60.texture;
  if(walnut61)all.wood61=walnut61;
+ if(panel63)all.wood63=panel63;
  for(let part=0;part<jobs.length;part++){
   const bytes=await jobs[part];await textures;
   for(const record of meta.batches.filter(q=>q.part===part)){
@@ -3424,6 +3601,7 @@ export async function loadInterior(meta,manifest,rig,progress){
    first+=record.n;
    geo.setAttribute('keys',new THREE.BufferAttribute(keys,2));
    orientKnights55(geo,record);
+   tableLip63(geo,record);
    // The engraved strips are between 0.06 and 0.17 mm above this
    // particular desktop. Their footprint now follows its shaded surface.
    if(record.id===11&&record.n===89555&&record.z===407691&&record.area==='desktop'){
@@ -3448,7 +3626,8 @@ export async function loadInterior(meta,manifest,rig,progress){
    }
    const hide60=chartArms60(geo,record,stock60);
    const ink61=doors61(geo,record,walnut61);
-   const mesh=new THREE.Mesh(geo,material(ink61?'wood61':hide60?'rolled60':record.tex));
+   const cut63=panels63(geo,record,panel63);
+   const mesh=new THREE.Mesh(geo,material(cut63?'wood63':ink61?'wood61':hide60?'rolled60':record.tex));
    if(record.tex==='bottle')transmission(mesh);
    mesh.name='Library / '+record.area+' / '+record.tex;mesh.userData.sector=record.area;
    if(rest[record.group]){mesh.matrix.copy(rest[record.group]);mesh.matrixAutoUpdate=false;}
