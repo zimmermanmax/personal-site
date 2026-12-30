@@ -259,6 +259,17 @@ export function finishLighting(shader,hour,held,pressed,frame){
         // Both diffuse returns and practical lights cross the shelf lip.
         // Foil glints and parallax-correct room reflections remain independent.
         exposure=mix(vec3(1.),bindingFill(ordinate,bindingHour),.58+.42*facing);
+        // On paper and cloth a portion of the window light spreads
+        // along the fibres. Divert it from the broad face to the fold.
+        float eye53=clamp(dot(bookN,viewRay),0.,1.);
+        float angle53=1.-smoothstep(.27,.817,eye53);
+        float nap53=smoothstep(.24,.9,material.roughness);
+        float shoulder53=angle53*(.41+.59*reveal)*(.52+.48*nap53);
+        float haze53=.209*shoulder53*(1.-bindingHour);
+        float face53=mix(.037,.019,bindingHour)*smoothstep(.65,.965,eye53);
+        float body53=clamp(.9*visibility,0.,1.)*facing;
+        exposure*=1.+1.0*body53*(vec3(.862,.985,1.08)*haze53-vec3(face53));
+
         float sidelight=west?-bookN.z:bookN.x;
         float sunlight=direct.x+direct.y+.262*sidelight*(west?direct.x:direct.y);
         float openEnd=smoothstep(.30,.98,sunlight);

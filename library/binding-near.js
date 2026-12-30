@@ -124,7 +124,7 @@ export function nearPress(scene,shelves,spines,compact){
       loading.add(key);
       const plate=closePlates[key];
       const expanded=plate?.[0]===shelves.get(key)[0].bookId&&!globalThis.navigator?.connection?.saveData;
-      const regular='./assets/bindings-v29/'+key+'.webp?v='+(resetRows.has(key)?36:correctedRows.has(key)?35:29);
+      const regular='./assets/bindings-v29/'+key+'.webp?v='+(key==='south-case-00-row-0'?48:resetRows.has(key)?36:correctedRows.has(key)?35:29);
       const sheet=expanded?loader.loadAsync('./assets/bindings-v36/'+key+'.webp?v=36').then(t=>{
         if(t.image.width===plate[1]&&t.image.height===plate[2])return t;
         t.dispose();throw Error('Unexpected jacket plate dimensions');

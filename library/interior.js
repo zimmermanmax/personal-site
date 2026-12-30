@@ -707,6 +707,12 @@ void main(){
  int k=int(vKind+.5);float r=clamp(vStyle.r,.105,.98),metal=vStyle.g,seed=vStyle.w,axis=vStyle.b*255.;
  vec3 col=vMatter;
  vec3 receivingNormal=N;
+ // Three beds of shell limestone only. Preserve slate, brick and the desk plinth.
+ bool ashlar50=false;
+ if(k==3&&p.x>.04&&p.x<.57&&abs(p.z+4.275)<1.157&&p.y>.008&&p.y<1.502){
+  int bedCode50=int(vStyle.r*255.+.5);
+  ashlar50=bedCode50==117||bedCode50==122||bedCode50==135;
+ }
  vec2 xy=mapped(p,N);vec2 dx=dFdx(xy),dy=dFdy(xy);
  float footprint=max(length(dx),length(dy));float nearDetail=1.-smoothstep(.002,.022,footprint);
  float fine=(grain(floor(xy*1140.))-.5)*nearDetail;
@@ -1030,6 +1036,56 @@ void main(){
   float fibre=marble((p.xy+vec2(.47,.81)*p.z)*148.)-.5;
   col*=(1.-.23*band)*(1.+.13*fibre*nearDetail);
   r=.49+.08*fibre*nearDetail;
+ }
+ // The four split billets sit in a carrier, its open end rotated by
+ // .044 radians in plan. The two cut faces give matching tree centres.
+ if((k==0||k==2)&&p.x>.434&&p.x<.797&&p.z< -3.192&&p.z> -3.556&&p.y<.282){
+  int stock50=int(vStyle.r*255.+.5);
+  vec2 pivot50=vec2(p.x-.608,-p.z-3.374);
+  vec2 sling50=mat2(.99903216,-.0439858,.0439858,.99903216)*pivot50;
+  float span50=max(deskFootprint.y,length(deskFootprint.xz));
+  if(k==0&&stock50==150){
+   // Actual growth pitch, height and skew from each radial split.
+   bool pale50=vMatter.r>.493;
+   bool left50=pale50?vMatter.r<.543:vMatter.r>.405;
+   vec4 stockA50=pale50?(left50?vec4(.342,.008,-.004,2.):vec4(.278,.007,.008,3.)):
+      (left50?vec4(.307,-.013,.003,0.):vec4(.316,-.002,-.005,1.));
+   vec3 pith50=pale50?(left50?vec3(-.041724,.093677,211.):vec3(.008873,.091880,221.)):
+      (left50?vec3(-.011278,.017688,193.):vec3(.00458,.00931,254.));
+   float depth50=clamp((sling50.x-stockA50.y)/stockA50.x+.5,0.,1.);
+   vec2 grain50=vec2(sling50.y,p.y-.00908)-pith50.xy-vec2(stockA50.z*(depth50-.5),.0026*sin(depth50*3.+stockA50.w));
+   float knot50=marble(grain50*23.+.37*sling50.x+seed)-.5;
+   float grainSpan50=length(vec2(deskFootprint.z+.044*deskFootprint.x,deskFootprint.y));
+   float rings50=1.-smoothstep(.221,.526,grainSpan50*pith50.z);
+   float hair50=1.-smoothstep(.00052,.00188,span50);
+   float pulp50=hair50*(marble((grain50+vec2(.074,.046)*sling50.x)*577.)-.5);
+   float growth50=6.2831853*pith50.z*(length(grain50)+.0063*knot50+.00087*pulp50);
+   float late50=-cos(growth50+.268);
+   float pores50=smoothstep(.90,.996,abs(receivingNormal.x));
+   col*=vec3(1.)+vec3(.151,.18,.204)*rings50*late50+(.119*pulp50+.058*knot50)*(.68+.32*pores50);
+   r=clamp(r+.051*pulp50-.032*late50*rings50,.44,.77);
+   nudge.yz+=vec2(pulp50+.18*rings50*late50,pulp50-.2*rings50*late50)*.062;
+  }else if(k==2&&stock50==204){
+   // Short, circumferential lenticels in the birch. Dark oak on the
+   // other splits has longitudinal furrows which follow the bark plates.
+   bool birch50=vMatter.r>.295;
+   vec2 bark50=vec2(sling50.x,sling50.y+p.y*.795);
+   vec2 scale50=birch50?vec2(106.,15.8):vec2(23.6,139.);
+   float relief50=1.-smoothstep(.0027,.0095,span50);
+   float patina50=marble(bark50*19.+seed)-.5;
+   float fissure50=marble(bark50*scale50+.51*patina50)-.5;
+   float burst50=smoothstep(.221,.43,-fissure50);
+   float mark50=birch50?.136:.461;
+   col*=1.+.128*patina50+relief50*(mark50*fissure50-(birch50?.326:.224)*(burst50-.095));
+   nudge+=relief50*.117*vec3(fissure50,-burst50,.46*fissure50);
+   r=clamp(.794+.04*fissure50*relief50,.70,.88);
+  }else if(k==0&&stock50==133){
+   float nap50=(marble((p.xy+vec2(.282,.721)*p.z)*288.)-.5)*(1.-smoothstep(.00069,.00276,span50));
+   float stain50=marble((p.zy+.351*p.x)*7.+seed)-.5;
+   col*=vec3(1.136,1.062,1.013)*(.988+.174*stain50+.233*nap50);
+   r=clamp(.519+.187*nap50,.32,.71);
+   nudge+=vec3(nap50,-nap50,.47*nap50)*.058;
+  }
  }
  N=normalize(N+nudge);float nv=sat(dot(N,V)),edge=pow(1.-nv,4.);
  float ao=mix(.098,1.,smoothstep(.069,1.063,vAccess.x));
@@ -1423,8 +1479,11 @@ void main(){
    // A small bulb in front of the lining covers part of the return.
    // Conserve its integrated area as the reflected cone grows.
    vec3 bulb=vec3(fromMetal.x,upperRim-.108,fromMetal.z);
-   float path=dot(rayToCourt,bulb);
-   float miss2=dot(bulb,bulb)-path*path;
+   vec3 bulbRay49=rayToCourt*vec3(1.,.66,1.);
+   bulb.y*=.66;
+   float sphere49=dot(bulbRay49,bulbRay49);
+   float path=dot(bulbRay49,bulb)/sphere49;
+   float miss2=max(0.,dot(bulb,bulb)-sphere49*path*path);
    float width=max(.004,1.3*r*r*max(0.,path));
    float core=max(0.,.033-width),outer=.033+width;
    float lampHit=support*smoothstep(.006,.026,path)*(.033*.033)/(.033*.033+width*width)
@@ -1448,6 +1507,104 @@ void main(){
  }
  float brassFactor=mix(1.,.72,smoothstep(.43,.91,metal));
  vec3 rgb=diffuse*(1.-metal*.69)+specL*spec*ao*(1.08-.66*r)*brassFactor;
+ // Each hood opens downward and sits close to the much darker walnut.
+ // Intersect the cone from the varnish with its actual diffuser. Integrate
+ // along the reed to preserve the soft ends at a glancing angle.
+ if(k==2&&p.x<.107&&p.y>1.397&&p.y<2.152&&-p.z<1.794&&receivingNormal.x>.93){
+  bool upper53=p.y>1.789;
+  vec3 delta53=upper53?displayStrip:helmet;
+  float band53=abs(delta53.z);
+  if(delta53.y>-.011&&delta53.y<.332&&band53<.43){
+   vec3 return53=reflect(-V,normalize(mix(receivingNormal,N,.48)));
+   float facing53=max(.14,return53.x);
+   float slope53=delta53.x/facing53;
+   vec2 centre53=delta53.yz-slope53*return53.yz;
+   // Horizontal source length 176 or 182 mm. A local roughness
+   // floor keeps response continuous where the veneer changes grain.
+   float half53=upper53?.088:.091;
+   float cone53=max(.03,slope53*0.35*clamp(.78+.4*r,.85,1.23));
+   float y53=centre53.x/cone53;
+   float z53=abs(centre53.y);
+   vec2 end53=vec2(z53+half53,z53-half53)/cone53;
+   vec2 area53=end53*inversesqrt(vec2(1.)+end53*end53);
+   float hit53=(area53.x-area53.y)*.59*exp(-y53*y53);
+   float spill53=mix(0.9,1.,smoothstep(-.011,.103,delta53.y));
+   float hood53=1.-smoothstep(.184,.293,delta53.y);
+   float trim53=smoothstep(.13,.57,return53.x)*(1.-smoothstep(.315,.43,band53));
+   float attenuation53=mix(.55,1.,smoothstep(.0,.3,ao));
+   float light53=(upper53?0.143:0.241)*spill53*hood53*trim53*attenuation53*hit53;
+   rgb+=vec3(.90,.708,.542)*light53;
+  }
+ }
+ // Add the finite return from the open fire to the facets actually facing it.
+ // The 430 x 320 mm spill panel faces partly south. Keep its soft tail
+ // up the jamb instead of extinguishing it at the top of the aperture.
+ if(ashlar50&&p.y<1.132&&abs(p.z+4.275)<.542){
+  float side50=p.z+4.275;
+  vec3 source50=vec3(.495,.463,-4.270)-p;
+  float near50=clamp(abs(side50)-.4,0.,.14);
+  float turn50=sign(-side50)*receivingNormal.z;
+  float wrap50=smoothstep(.078,.630,turn50);
+  float support50=(1.-smoothstep(.042,.082,near50))*(1.-smoothstep(.448,.490,p.x));
+  float face50=mix(smoothstep(.25,.76,turn50),wrap50,smoothstep(.399,.429,p.x));
+  float angle50=smoothstep(-.27,.625,-dot(source50,vec3(.84276,.07887,.53248))/
+          sqrt(.16*.16+dot(source50,source50)));
+  float spread50=.368+1.48*angle50;
+  float height50=p.y-.54;
+  float lobe50=1./(1.+17.8*height50*height50);
+  float arc50=(.247+.753*smoothstep(.274,.564,p.y));
+  float plume50=lobe50*arc50;
+  float coal50=.168*(1.-smoothstep(.055,.226,p.y));
+  float rise50=spread50*(.392*plume50+.047*smoothstep(.445,.734,p.y));
+  float heel50=smoothstep(.28,.86,receivingNormal.y)*(1.-smoothstep(.084,.122,p.y));
+  float spill50=support50*((rise50+coal50)*face50+.205*heel50);
+  float high50=smoothstep(1.101,1.119,p.y)*max(0.,-receivingNormal.y);
+  spill50+=.041*high50;
+  float fire50=mix(1.,firePower,.61)*mix(.88,1.,keyLight.a);
+  rgb+=vec3(1.,.224,.033)*spill50*fire50*mix(.84,1.,dusk);
+  rgb.gb*=1.-vec2(.054,.191)*support50*face50*dusk;
+ }
+ // Projecting ovolo above the rail and the recessed neck above each pier.
+ // The depth of each ledge controls the penumbra on the face below.
+ if(ashlar50){
+  float point50=abs(p.z+4.275),front50=smoothstep(.18,.96,receivingNormal.x);
+  if(p.y>1.129){
+   float wing50=smoothstep(.53,.547,point50);
+   if(p.y<1.2745){
+    float rise50=smoothstep(1.205,1.254,p.y);
+    vec3 cap50=mix(vec3(1.078,1.101,1.105),mix(vec3(.635),vec3(.61,.485,.439),dusk),rise50);
+    vec3 lintel50=vec3(.959,.971,.991)-.049*rise50;
+    rgb*=mix(vec3(1.),mix(lintel50,cap50,wing50),front50);
+   }else if(p.y<1.403){
+    float span50=1.403-p.y;
+    float occlusion50=1.-smoothstep(.011,.047,span50);
+    float side50=1.-smoothstep(1.064,1.107,point50);
+    vec3 open50=mix(vec3(1.158,1.183,1.213),vec3(1.070,1.105,1.115),dusk);
+    vec3 dark50=mix(vec3(.722,.719,.704),vec3(.713,.557,.519),dusk);
+    vec3 band50=mix(open50,dark50,occlusion50);
+    // Narrow soffit is lit by light returning from the floor.
+    float lip50=smoothstep(1.291,1.300,p.y);
+    band50=mix(vec3(.847)+.314*(1.-smoothstep(1.283,1.294,p.y)),band50,lip50);
+    rgb*=mix(vec3(1.),band50,front50*side50);
+   }else if(p.y>1.438){
+    float roll50=1.-smoothstep(.001,.029,p.y-1.438);
+    rgb*=mix(vec3(1.),vec3(.96,.989,1.014)+.142*roll50,front50);
+   }
+  }else if(point50<.546&&point50>.39){
+   // Occlusion of sky and room bounce at the inner shoulder.
+   float shut50=smoothstep(.447,.481,point50)*front50;
+   float room50=smoothstep(-.47,-.37,-p.z-4.275);
+   rgb*=1.-shut50*mix(.076,mix(.012,.163,room50),dusk);
+  }
+ }
+ // The small polished collars on the companion stand remain brighter
+ // than the oxidised forged irons lying in the deep pier shadow.
+ if(k==6&&p.z< -4.94&&p.z> -5.34&&p.x>.42&&p.x<.712&&p.y<.76){
+  int temper50=int(vStyle.r*255.+.5);
+  if(temper50==94||temper50==115||temper50==97)
+   rgb*=mix(.885,temper50==94?.48:temper50==115?.72:.85,dusk);
+ }
+
  if(k==5&&p.y>.28){
   float throw=lineAt(p.x,4.49,6.14,.18)*lineAt(-p.z,6.32,7.8,.21);
   rgb*=mix(vec3(1.),vec3(.70,.764,.86),throw);
@@ -1464,6 +1621,51 @@ void main(){
   rgb*=mix(.781,1.31,lampMetal)*(1.-.684*stand)*mix(1.,.26,channel);
   float shade=(1.-smoothstep(.207,.302,length(p.xz-vec2(3.151,-3.022))))*lineAt(p.y,.76,1.3,.15);
   rgb*=1.+.422*shade;
+ }
+ // The fluted stem and turned foot see a second warm source below
+ // eye level. Intersect the broad reflected cone with the real table
+ // top, in slope space so there is no division at the horizon.
+ if((k==6||k==3)&&lampArea){
+  bool study49=p.x>4.;
+  vec3 point49=p-(study49?vec3(4.73,.832,-4.12):vec3(3.151,.6393,-3.022));
+  float rho49=length(point49.xz),z49=point49.y;
+  if(k==6&&vStyle.g>.56&&rho49<.121){
+   float table49=max(0.,z49+(study49?.062:0.));
+   float down49=max(0.,-rayToCourt.y);
+   vec2 source49=point49.xz+(study49?vec2(0.):vec2(.073,.043));
+   vec2 reach49=source49*down49+rayToCourt.xz*table49;
+   float extent49=(study49?.34:.239)*down49;
+   float cone49=.006+.215*table49;
+   float return49=(1.-smoothstep(extent49-cone49,extent49+cone49,length(reach49)))*smoothstep(.0,.26,down49);
+   float spindle49=lineAt(z49,.061,.364,.018)*(1.-smoothstep(.017,.024,rho49));
+   float foot49=lineAt(z49,.003,.065,.009)*(1.-smoothstep(.086,.094,rho49));
+   float body49=spindle49*(study49?mix(.25,.855,dusk):1.)+(study49?0.:foot49*(.27+.64*max(0.,receivingNormal.y)));
+   float bounce49=(.040+.042*return49+.024*max(0.,receivingNormal.y))*(.30+.70*ao);
+   rgb+=body49*bounce49*vec3(1.,.351,.121);
+   // Soft return through the lining on the two harp wires. Leave
+   // the line of shadow across the metal crown and all foot rings.
+   float harp49=lineAt(z49,.412,.586,.009)*(1.-smoothstep(.044,.061,rho49));
+   float angle49=dot(receivingNormal,normalize(study49?deskL:readingL));
+   float round49=smoothstep(-.188,.871,angle49);
+   rgb*=1.-.103*harp49*(1.-round49);
+   rgb+=vec3(.846,.404,.118)*harp49*round49*(.54+.46*abs(dot(receivingNormal,V)));
+   float acorn49=smoothstep(.588,.598,z49);
+   rgb*=1.-acorn49*(1.-dusk)*.114;
+   if(study49&&z49<.061&&rho49<.096)rgb*=mix(.81,.908,dusk);
+  }else if(k==3&&study49&&z49<-.001&&z49>-.0622&&rho49<.120){
+   // Green serpentine with long calcite inclusions. Reflect the two
+   // lower brass slips and the inset shoulder on the clear coat.
+   vec2 sweep49=point49.xz*vec2(8.2,12.7)+z49*vec2(4.1,27.);
+   float bed49=marble(sweep49)-.50;
+   float trace49=marble(sweep49*vec2(1.8,2.8)+bed49*1.42);
+   float detail49=1.-smoothstep(.0016,.012,max(deskFootprint.y,length(deskFootprint.xz)));
+   float hair49=(1.-smoothstep(.009,.060,abs(trace49-.435)))*detail49;
+   float travel49=min(min(abs(z49+.056),abs(z49+.046)),abs(z49+.028));
+   float bright49=1.-smoothstep(.0008,.0054+min(.006,.38*deskFootprint.y),travel49);
+   vec3 stone49=rgb*(1.+.97*bed49+.31*(trace49-.5));
+   vec3 slip49=vec3(.027,.013,.002)*bright49*(.68+.32*max(0.,rayToCourt.y));
+   rgb=stone49+vec3(.067,.055,.030)*hair49+slip49+vec3(.008,.002,.0001)*dusk;
+  }
  }
  if(k==32)rgb*=vec3(.92,1.071,1.31);
  if(k==36)rgb*=.664;
@@ -1494,11 +1696,145 @@ void main(){
   vec2 core=separation/(vec2(0.181,0.21)+vec2(.48,.23)*t*r);
   vec2 fall=vec2(dot(o,o),dot(core,core));
   float lobe=dot(vec2(0.59,0.62),exp(-fall))*smoothstep(.05,.49,-ray.x);
-  rgb+=vec3(.439,0.14,.034)*lobe*ao*firePower/(.457+dot(fire,fire));
+  if((k==1||(k==3&&abs(vStyle.r-.470588)<.0021))&&p.y>.0081&&p.y<.00962){
+   bool slate53=k==3;
+   float slope53=clamp(dot(receivingNormal,V),.0,1.);
+   float edge53=smoothstep(.063,.362,abs(image.y-.43*curl));
+   float arc53=1.-smoothstep(.78,1.26,image.x);
+   float spread53=slate53?mix(.747,.541,smoothstep(.425,.577,slope53)):mix(1.22,.89,smoothstep(.508,.655,slope53));
+   float bright53=spread53*(1.-(slate53?.287:.235)*edge53*arc53);
+   float surface53=clamp(col.g/max(.005,vMatter.g)-.835,-.46,.49);
+   float flow53=1.+(slate53?.55:.592)*surface53;
+   vec3 tint53=slate53?vec3(.439,.134,.037):vec3(.436,.133,.036);
+   rgb+=tint53*bright53*flow53*lobe*ao*firePower/(.457+dot(fire,fire));
+   if(k==1&&abs(p.y-.009)<.000409&&p.x<2.55){
+    // The ash bed and opening also illuminate the dyed wood itself.
+    // Diffuse light stays with the boards as the reflected image travels.
+    float height53=.463-p.y;
+    vec2 source53=vec2(.495,-4.270)-p.xz;
+    float reach53=dot(source53,source53)+height53*height53;
+    float warm53=height53*inversesqrt(.064+reach53)/(.695+reach53);
+    // Soft footprint of the 430 mm opening return. The exposed top
+    // is within 0.4 mm of the plank crown. Grounding and the fire's
+    // direct visibility independently reject intervening contacts.
+    float length53=max(.0,-source53.x);
+    float exit53=smoothstep(.757,1.17,p.x)*(1.-smoothstep(1.78,2.55,p.x));
+    float mark53=clamp(vKeys.a,.0,1.)*shade*ao;
+    float normal53=smoothstep(.866,.998,receivingNormal.y);
+    float gate53=1.-smoothstep(.215+.112*length53,.425+.269*length53,abs(source53.y));
+    float fade53=(.69+reach53)/(.55+1.22*reach53);
+    float pass53=exit53*mark53*normal53*gate53*warm53*fade53;
+    rgb+=col*vec3(.427,.195,.067)*pass53*firePower;
+   }
+  }else if(k==5||k==15){
+   // Preserve the broad response of the high-roughness woven pile.
+   rgb+=vec3(.439,.14,.034)*lobe*ao*firePower/(.457+dot(fire,fire));
+  }
  }
  if(k==4)rgb+=vec3(.019,.012,.006)*pow(max(0.,dot(N,normalize(V+normalize(readingL)))),9.)*ao/(.29+dot(readingL,readingL));
  if(k==4||k==9||k==5)rgb+=col*pow(1.-nv,3.)*(k==4?.153:.372)*ao;
- if(k==8){
+ // The two linen cones share a 222 mm section, a 107 mm crown and a
+ // 198 mm skirt. Use the actual 42 pleats and the fitted orientation.
+ // Only the shades, brass-bound hems and opal glass carry these tags.
+ if(k==8||k==5){
+  bool study49=p.x>4.;
+  vec3 local49=p-(study49?vec3(4.73,.832,-4.12):vec3(3.151,.6393,-3.022));
+  float radial49=length(local49.xz);
+  float h49=local49.y;
+  float toHem49=min(abs(h49-.365),abs(h49-.587));
+  bool linen49=h49>.359&&h49<.593&&radial49<.202;
+  if(k==8&&linen49){
+   if(vHot>.24){
+    // A pear-shaped opal lamp, 66 by 100 mm. Scattering inside the
+    // glass softens the limb. No cloth folds or cut-off from the shade.
+    float body49=1.-.125*pow(max(0.,1.-abs(dot(receivingNormal,V))),2.);
+    rgb=rgb*.068+vec3(1.,.522,.189)*(6.36*body49);
+   }else{
+    float u49=clamp((h49-.365)/.222,0.,1.);
+    vec2 spoke49=local49.xz/max(.001,radial49);
+    float face49=dot(receivingNormal.xz,spoke49);
+    float inside49=1.-smoothstep(-.30,.30,face49);
+    float span49=max(deskFootprint.y,length(deskFootprint.xz));
+    float detail49=1.-smoothstep(.0013,.0105,span49);
+    float thread49=1.-smoothstep(.00032,.00143,span49);
+    float nap49=sin(h49*4110.)*sin(atan(spoke49.x,spoke49.y)*556.)*thread49;
+    vec3 silk49;
+    if(study49){
+     // A downward 340 mm area emitter at 1.282 m cuts through the
+     // inside of the cone. Its rim overhangs the silk by about 14 mm.
+     // Broaden its one-sided transition only by the local pixel span.
+     float below49=deskL.y;
+     float width49=clamp(.00077+.64*deskFootprint.y,.0009,.013);
+     float profile49=.198-.091*u49-.008*sin(3.14159265*u49);
+     float overlap49=max(.012,.01436-.18*(radial49-profile49)*detail49);
+     float beam49=max(0.,below49)/overlap49;
+     float disk49=smoothstep(-width49,width49,below49)*inversesqrt(1.+beam49*beam49);
+     float light49=disk49*disk49*disk49;
+     vec3 base49=mix(vec3(1.28,.787,.455),vec3(.776,.372,.137),dusk);
+     base49*=1.-.115*smoothstep(.47,.596,h49);
+     silk49=base49*(1.+.10*inside49)+vec3(1.,.585,.226)*mix(7.7,10.67,dusk)*light49;
+     silk49*=1.+.238*(abs(face49)-.824)*detail49;
+    }else{
+     // A 48 mm source spreads through the reading light. Integrate
+     // the folded surface against its distance and incidence. The
+     // warm inner return scatters more evenly through the lining.
+     float dd49=max(.001,dot(readingL,readingL));
+     float incident49=abs(dot(readingL,receivingNormal))*inversesqrt(dd49);
+     float source49=.0227/(dd49+.048*.048);
+     source49*=mix(.936,.62+.38*incident49,detail49);
+     float direct49=mix(.996+.751*source49,.636+1.811*source49,dusk);
+     direct49+=dusk*.109*smoothstep(.50,.584,h49);
+     float inner49=mix(.141,.203,dusk)+.111*max(0.,1.-source49);
+     silk49=mix(vec3(1.,.52,.214),vec3(1.,.457,.145),dusk)*direct49*(1.+inside49*inner49);
+     // Diffuse daylight on the pleats opposite the north glazing.
+     silk49+=vec3(.066,.155,.118)*max(0.,-spoke49.y)*(1.-dusk);
+    }
+    // Separate transmission through the fold from light incident on
+    // the woven face. Read the true 42 lobes with their measured normals.
+    if(axis<1.5){
+     vec2 tangent49=vec2(-spoke49.y,spoke49.x);
+     float slope49=dot(tangent49,receivingNormal.xz);
+     float projected49=dot(deskFootprint.xz,abs(tangent49));
+     float cycles49=6.684508*projected49/max(.093,radial49);
+     float visible49=1.-smoothstep(.181,.489,cycles49);
+     float peak49=.198-.091*u49-.008*sin(3.14159265*u49);
+     float fold49=clamp((radial49-peak49)*263.,-1.,1.);
+     float pressure49=.165-slope49*slope49;
+     // North light grazes the silk. Opposite faces and recessed gutters
+     // respond differently to the bulb and the warm secondary floor light.
+     vec2 bank49=normalize(vec2(.216,-1.));
+     float lean49=dot(tangent49,bank49)*slope49;
+     float faceLight49=mix(.164,.041,dusk)*lean49;
+     faceLight49+=.047*pressure49-.012*fold49;
+     float daylight49=dot(spoke49,bank49);
+     float model49=study49?-.071*fold49-.058*pressure49-.052*lean49:
+       mix(faceLight49,.131*pressure49+.061*lean49+.016*fold49,inside49);
+     float weft49=study49?1.-.043*smoothstep(.486,.561,h49):
+       1.+inside49*.061*dusk+.051*daylight49*(1.-dusk);
+     silk49*=weft49*(1.+visible49*model49);
+    }
+    // Two overlapping 2.4 mm rolled edges and their stitched binding.
+    float turned49=1.-smoothstep(.0013,.0078,toHem49);
+    if(axis>1.5){
+     // Resolve the rolled tube with its own normal. A turn into the
+     // opening is translucent, the outer welt is backed with tape.
+     float slope49=dot(receivingNormal,normalize(study49?deskL:readingL));
+     float wrap49=smoothstep(-.71,.52,slope49);
+     wrap49=mix(.44,wrap49,.40+.60*detail49);
+     float overlap49=study49?.47:mix(.44,.208,dusk);
+     silk49*=mix(overlap49,.937,wrap49);
+    }else silk49*=1.-.17*turned49+.027*nap49;
+    rgb=rgb*.167+silk49;
+   }
+  }else if(k==5&&linen49&&toHem49<.003&&abs(vStyle.r-.54118)<.002){
+   // Keep the dark binding visible through the adjoining translucent yarn.
+   float incidence49=dot(receivingNormal,normalize(study49?deskL:readingL));
+   float stitch49=smoothstep(-.173,.197,incidence49);
+   float fine49=1.-smoothstep(.00091,.0048,max(deskFootprint.y,length(deskFootprint.xz)));
+   vec3 scatter49=study49?vec3(.437,.163,.074):vec3(1.90,.609,.153);
+   rgb*=1.-.358*fine49*(1.-stitch49);
+   rgb+=scatter49*mix(.071,stitch49,.34+.66*fine49);
+  }else if(k==8){
   // The parchment is brightest opposite its bulb. Radial fibres,
   // overlapping stock and the doubled hems attenuate the edges.
   vec3 centre=vec3(3.151,1.116,-3.022);float height=.112;
@@ -1537,6 +1873,7 @@ void main(){
   }
   rgb=rgb*.167+mix(vec3(1.,.486,.228),vec3(1.071,.446,.171),dusk)*transmit*tableCut*(1.747+.405*dusk)*cloth;
  }
+ }
  if(k==2&&p.y>.898&&p.y<1.014&&distance(p,vec3(3.7418,.9593,-3.9777))<.052){
   vec3 delta=p-vec3(3.7418,.9593,-3.9777);
   vec2 bark=vec2(dot(delta,vec3(.98,0.,.17)),atan(delta.y,delta.z-.17*delta.x)*.039);
@@ -1566,6 +1903,25 @@ void main(){
   float edgeDepth=(p.y<6.4?.314:.322)-p.z;
   float recess=1.-smoothstep(.05,.65,abs(receivingNormal.z));
   rgb=mix(rgb,min(rgb,col*sky*day*(.07+.26*exp(-245.*max(0.,edgeDepth)))),recess);
+ }
+ // The underside of the desk light is a broad downward-facing disc.
+ // Set the spill back from the 119 mm plinth, keeping a narrow warm
+ // return from the lower brass band beneath the existing screen glint.
+ if(k==11&&abs(p.y-.770)<.00032&&receivingNormal.y>.97){
+  float range49=length(deskL.xz);
+  if(range49<.55){
+   float offset49=max(0.,range49-.119);
+   float stop49=smoothstep(.011,.057,offset49)*(1.-smoothstep(.111,.206,offset49));
+   float cloth49=(1.-smoothstep(.028,.43,offset49))*(1.-dusk);
+   rgb*=1.-vec3(.968,1.,1.058)*(mix(.192,.156,dusk)*stop49+.078*cloth49);
+   vec2 toAxis49=-deskL.xz;
+   float up49=max(.005,rayToCourt.y);
+   float ring49=length(toAxis49*up49+.016*rayToCourt.xz)-.119*up49;
+   float span49=.004+up49*.009+.016*r*r;
+   float seen49=1.-smoothstep(.0004,span49,abs(ring49));
+   float heel49=(1.-smoothstep(.006,.051,offset49))*smoothstep(.0,.009,offset49);
+   rgb+=vec3(.037,.015,.004)*heel49*(.52+.48*seen49)*mix(.4,1.,dusk);
+  }
  }
  if(k==11)rgb*=deskShadow(p,dusk)*deskLines(p,receivingNormal,deskFootprint);
  gl_FragColor=vec4(rgb,1.);

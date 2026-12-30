@@ -265,6 +265,24 @@ vec4 traceReflection(){
  // A finite highlight rolloff prevents a single hot spark dominating
  // the surrounding rough surface. Keep the ratios in linear colour.
  incoming/=1.+.173*max(incoming.r,max(incoming.g,incoming.b));
+ // A small, smoother fraction of the finish returns the real moving
+ // source. Use the same accepted depth hit. A log or foot in front
+ // stays in front. Only the source mip radius narrows on the clear oil.
+ if(w.x>.388&&w.x<3.55&&abs(w.z+4.275)<1.49&&abs(w.y-.0091)<.00043+.00012*z&&d.x<-.05){
+  vec3 hearth53=w+hi*d;
+  float fuel53=(1.-smoothstep(.315,.43,abs(hearth53.z+4.275)))*smoothstep(.068,.175,hearth53.y)*(1.-smoothstep(.73,1.07,hearth53.y));
+  fuel53*=smoothstep(.012,.163,hearth53.x)*(1.-smoothstep(.395,.505,hearth53.x));
+  if(fuel53>.0001){
+   bool slate53=w.x<.84&&abs(w.z+4.275)<1.16;
+   float detail53=max(.0,level-(slate53?.715:1.158));
+   vec4 print53=textureLod(lightMap,hit,detail53);
+   float amount53=clamp(1.23-1.18*print53.a,0.,1.);
+   vec3 fine53=max(vec3(0.),print53.rgb);
+   fine53/=1.+.146*max(fine53.r,max(fine53.g,fine53.b));
+   float fade53=fuel53*(slate53?.351:.667);
+   incoming=mix(incoming,fine53,fade53*(.671+.329*amount53));
+  }
+ }
  float fresnel=.039+.174*pow(1.-clamp(facing,0.,1.),3.5);
  return vec4(incoming,1.)*(trust*fresnel*finish.x);
 }
@@ -494,10 +512,46 @@ vec3 plankLight(vec3 c,vec3 direct,float depth){
  float t=(.009-worldEye.y)/eyeRay.y;
  vec2 surface=worldEye.xz+t*eyeRay.xz;
  if(surface.x<.011||surface.y< -8.388||surface.x>8.989||surface.y>-.011)return c;
+ // The solid slate is 0.3 mm proud of the parquet. Its upper face
+ // must not inherit the obscured boards' joint coverage.
  // Length of the camera footprint across a longitudinal or end joint.
  vec2 rake=vec2(worldAxes[0].y,worldAxes[1].y)/eyeRay.y;
  vec2 across=2.*t*lens*px*(vec2(worldAxes[0].x,worldAxes[1].x)-rake*eyeRay.x);
  vec2 along=2.*t*lens*px*(vec2(worldAxes[0].z,worldAxes[1].z)-rake*eyeRay.z);
+ // Integrate the 180-micron bevel only when it cannot be resolved.
+ // At 9.28 mm the slab is 0.28 mm above the level used for the oak.
+ if(surface.x<.895&&abs(surface.y+4.275)<1.161){
+  float delta53=surface.x-.84+.00028*eyeRay.x/eyeRay.y;
+  float major53=max(abs(across.x),abs(across.y));
+  float minor53=min(abs(across.x),abs(across.y));
+  float band53=.5*(major53+minor53);
+  float d53=abs(delta53);
+  if(y>.00804&&major53>.00081&&major53<.028&&d53<band53+.00064){
+   // The integral of a square pixel along a diagonal cut is trapezoidal.
+   float tail53=max(.0,band53-d53);
+   float fraction53=d53<.5*(major53-minor53)?.5-d53/major53:
+       .5*tail53*tail53/max(.0000000001,major53*minor53);
+   float oak53=delta53>.0?1.-fraction53:fraction53;
+   vec2 pos53=centre(at);
+   vec2 axis53=across/max(.0001,length(across));
+   vec2 stride53=px*axis53*(1.66+.00049/major53);
+   vec2 l53=centre(pos53-stride53),r53=centre(pos53+stride53);
+   if(min(min(l53.x,l53.y),min(r53.x,r53.y))>.0&&max(max(l53.x,l53.y),max(r53.x,r53.y))<1.){
+    vec3 pa53=worldEye+worldAxes*point(l53);
+    vec3 pb53=worldEye+worldAxes*point(r53);
+    // Accept only a real slate sample and its immediately adjacent board.
+    if(abs(pa53.y-.00928)<.00036&&abs(pb53.y-.009)<.00047&&pa53.x<.8396&&pb53.x>.8404&&abs(pa53.z+4.275)<1.159){
+     vec3 a53=textureLod(lightMap,l53,0.).rgb;
+     vec3 b53=textureLod(lightMap,r53,0.).rgb;
+     float weight53=smoothstep(.00081,.00286,major53)*(1.-smoothstep(.014,.028,major53));
+     weight53*=1.-smoothstep(.64*band53,band53+.00064,d53);
+     vec3 joined53=mix(a53,b53,oak53);
+     return max(vec3(.0),c+weight53*(joined53-direct));
+    }
+   }
+  }
+  if(surface.x<.841)return c;
+ }
  vec4 ends=abs(surface.y-boardEnds[int(floor(surface.x/.3))]);
  vec2 nearJoint=vec2(abs(fract(surface.x/.3+.5)-.5)*.3,min(min(ends.x,ends.y),min(ends.z,ends.w)));
  bool side=nearJoint.x<nearJoint.y;
@@ -530,7 +584,7 @@ vec3 plankLight(vec3 c,vec3 direct,float depth){
 #ifdef MOVING
  uniform sampler2D previousMap;
  uniform mat4 reproject;
- uniform vec2 history;
+ uniform vec3 history;
  uniform vec2 previousJitter;
  // On a translated view a sill can still cover the central sample
  // even while the four neighbouring rays straddle the snow outside.
@@ -601,13 +655,20 @@ vec3 plankLight(vec3 c,vec3 direct,float depth){
  // Reproject a static world point into the preceding jittered view.
  // The fourth channel carries its own linear depth, or zero for moving
  // coverage. A newly exposed face cannot borrow a foreground colour.
- vec3 historyResolve(vec3 c,vec4 frame,float z,bool woodland){
+ vec3 historyResolve(vec3 c,vec4 frame,float z,bool woodland,vec4 diagLow48,vec3 diagHigh48){
   if(history.x<=0.||frame.a<.995)return c;
   vec4 prev=reproject*vec4(unproject(at,z),1.);
   if(prev.w<plane.x)return c;
   vec2 uv=.5+.5*prev.xy/prev.w;
   vec2 edge=min(uv,1.-uv);
-  if(min(edge.x,edge.y)<max(px.x,px.y))return c;
+  if(min(edge.x,edge.y)<max(px.x,px.y)){
+   // A static exterior ray uses only the registered history tap. Its
+   // sampled footprint is in full-resolution output pixels on both axes.
+   if(!woodland||history.y<.5||history.x<.9999)return c;
+   vec2 priorCell48=uv+previousJitter;
+   vec2 half48=.5/vec2(textureSize(previousMap,0));
+   if(any(lessThan(min(priorCell48,1.-priorCell48),half48)))return c;
+  }
   vec4 past=textureLod(previousMap,uv+previousJitter,0.);
   float dz=abs(prev.w-past.a);
   float threshold=.0016+.006*prev.w;
@@ -788,6 +849,7 @@ vec3 plankLight(vec3 c,vec3 direct,float depth){
 
    float steady=0.853*history.x*(1.-0.317*across);
    keep=mix(keep,max(keep,steady),span);
+   vec3 threadTap48=past.rgb;
    if(span>.02&&across>.012){
     vec3 l=textureLod(previousMap,t-vec2(dp.x,0.),0.).rgb;
     vec3 r=textureLod(previousMap,t+vec2(dp.x,0.),0.).rgb;
@@ -796,7 +858,34 @@ vec3 plankLight(vec3 c,vec3 direct,float depth){
     vec3 bend=variance.x*(past.rgb-.5*(l+r))+variance.y*(past.rgb-.5*(b0+a0));
     vec3 low=min(past.rgb,min(min(l,r),min(b0,a0)));
     vec3 high=max(past.rgb,max(max(l,r),max(b0,a0)));
-    old=clamp(clamp(past.rgb+1.31*span*bend,low,high),lo-pad,hi+pad);
+    threadTap48=clamp(past.rgb+1.31*span*bend,low,high);
+    old=clamp(threadTap48,lo-pad,hi+pad);
+   }
+   // On the seat roll the throw's two stitched ends have pale cords
+   // against a dark stripe. Test both samples against the measured
+   // curved shell before integrating coverage of an unresolved strand.
+   if(history.x>=.9999&&motion<26.&&z>.30&&min(min(samplea44.a,sampleb44.a),min(sampled44.a,samplee44.a))>=.995){
+    vec3 reachThread48=worldAxes*unproject(at,z);
+    vec3 roll48=worldEye+reachThread48-vec3(5.295,.676,-7.289);
+    float band48=abs(abs(roll48.z)-.166);
+    if(roll48.y>-.007&&band48<.075&&abs(roll48.x)<.2&&roll48.y<.20){
+     vec3 deltaThread48=reachThread48*(past.a/prev.w-1.);
+     vec3 other48=roll48+deltaThread48;
+     float errors48=max(abs(length(roll48.xy)-.169),abs(length(other48.xy)-.169));
+     float both48=max(band48,abs(abs(other48.z)-.166));
+     float shell48=(1.-smoothstep(.017,.031,errors48))*(1.-smoothstep(.055,.075,both48));
+     shell48*=1.-smoothstep(.036,.068,length(deltaThread48));
+     float pitch48=2.*z*px.y*lens.y;
+     float cord48=smoothstep(.00092,.0025,pitch48);
+     // Retain the existing curvature estimate on the thread too.
+     // A half-texel shift has no support at the finest frequency.
+     vec2 cordBand48=max(vec2(0.),1.-4.*(variance));
+     float cordPower48=cordBand48.x*cordBand48.y;
+     float cordTransfer48=cordPower48;
+     float confidence48=shell48*cord48*cordTransfer48*(1.-smoothstep(11.,26.,motion));
+     old=mix(old,threadTap48,0.840*confidence48);
+     keep=mix(keep,max(keep,0.918),confidence48);
+    }
    }
   }
   // A fixed eye keeps the same ray even when the registered pixel
@@ -814,6 +903,101 @@ vec3 plankLight(vec3 c,vec3 direct,float depth){
    old+=coverage*tolerance*clamp(past.rgb-old,-border,border);
    float memory=mix(0.9190,0.9710,smoothstep(.08,.53,shiftLight));
    keep=mix(keep,max(keep,memory),coverage*mix(0.9200,1.,tolerance));
+   // Only a fixed eye shares a direction across separated surfaces.
+   // The prior sample is already centred on the output lattice.
+   float gap48=abs(prev.w-past.a)/max(1.,min(prev.w,past.a));
+   float layers48=smoothstep(.025,.24,gap48);
+   float fixed48=hit*(1.-smoothstep(10.,24.,motion));
+   vec2 phase48=fract((uv+previousJitter)*vec2(textureSize(previousMap,0))-.5);
+   // Linear interpolation by f retains (1-2f)^2 of the power at
+   // Nyquist. Use the separable response to limit how far a fine
+   // silhouette can relax the current exposure's bounds.
+   vec2 branchBand48=max(vec2(0.),1.-4.*(phase48*(1.-phase48)));
+   float branchPower48=branchBand48.x*branchBand48.y;
+   float branchTransfer48=branchPower48;
+   fixed48*=branchTransfer48;
+
+   vec3 initial48=old;
+   vec3 bottom48=min(lo,diagLow48.rgb*gain);
+   vec3 top48=max(hi,diagHigh48*gain);
+   float edge48=dot(top48-bottom48,Y)/(.027+dot(top48+bottom48,Y));
+   float mask48=smoothstep(.995,.9995,diagLow48.a);
+   float support48=mask48*fixed48*smoothstep(.065,.36,edge48);
+   vec3 seen48=clamp(past.rgb,bottom48-pad,top48+pad);
+   vec3 limit48=min(.75*(top48-bottom48),.47*(c+.18));
+   // Only recover a previous colour actually present in this footprint.
+   vec3 delta48=clamp(seen48-old,-limit48,limit48);
+   vec3 toward48=past.rgb-old;
+   delta48=clamp(delta48,min(vec3(0.),toward48),max(vec3(0.),toward48));
+   old+=support48*(.68+.19*layers48)*delta48;
+
+   // A branch and its backdrop can exchange the centre sample.
+   // Bound the unseen portion separately from observed colour.
+   vec3 lost48=clamp(past.rgb-old,-.38*(c+.10),.38*(c+.10));
+   old+=.76*mask48*fixed48*layers48*lost48;
+   // A linearly sampled history depth alone cannot identify a flake
+   // under one corner of its footprint. Reject any moving or foreground
+   // tap before accepting a fractional correction. Near exact centres
+   // only the previously tested centre can materially contribute.
+   vec3 effect48=abs(old-initial48);
+   if(max(max(effect48.x,effect48.y),effect48.z)>.00001&&dot(phase48,1.-phase48)>.0002){
+    ivec2 dims48=textureSize(previousMap,0);
+    ivec2 base48=ivec2(floor((uv+previousJitter)*vec2(dims48)-.5));
+    if(any(lessThan(base48,ivec2(0)))||any(greaterThanEqual(base48+ivec2(1),dims48)))old=initial48;
+    else{
+     float n048=texelFetch(previousMap,base48,0).a;
+     float n148=texelFetch(previousMap,base48+ivec2(1,0),0).a;
+     float n248=texelFetch(previousMap,base48+ivec2(0,1),0).a;
+     float n348=texelFetch(previousMap,base48+ivec2(1,1),0).a;
+     float near48=min(min(n048,n148),min(n248,n348));
+     old=mix(initial48,old,smoothstep(2.,5.,near48));
+    }
+   }
+
+
+   // An axial neighbour one source pixel away also needs the
+   // adjacent half-texel. At the end of the sensor that sample
+   // repeats the border colour. A fixed eye can restore the missing
+   // support only when the same ray previously had a complete footprint.
+   vec2 reach48=min(at,1.-at)/px;
+   float spanEdge48=min(reach48.x,reach48.y);
+   if(spanEdge48<1.5&&diagLow48.a>=.995&&openSky>=.995&&history.x>=.9999){
+    vec2 source48=min(uv,1.-uv)/px;
+    float complete48=smoothstep(.5,1.5,min(source48.x,source48.y));
+    float repeat48=1.-smoothstep(.42,1.5,spanEdge48);
+    // A forward depth shortens toward the periphery even for the
+    // same object distance. Only when the two measured depths agree,
+    // evaluate the separation from foreground in radial metres.
+    float grazing48=length(unproject(at,z))*min(1.,past.a/prev.w);
+    float coherent48=1.-smoothstep(.012,.055,gap48);
+    float extent48=mix(hit,max(hit,smoothstep(.995,.9995,openSky)*smoothstep(2.,7.,grazing48)),coherent48);
+    float stationary48=extent48*complete48*repeat48*(1.-smoothstep(12.,27.,motion));
+    ivec2 sizeEdge48=textureSize(previousMap,0);
+    vec2 gridEdge48=(uv+previousJitter)*vec2(sizeEdge48)-.5;
+    ivec2 ij48=ivec2(floor(gridEdge48));
+    if(any(lessThan(ij48,ivec2(0)))||any(greaterThanEqual(ij48+ivec2(1),sizeEdge48)))stationary48=0.;
+    else{
+     float a48=texelFetch(previousMap,ij48,0).a;
+     float b48=texelFetch(previousMap,ij48+ivec2(1,0),0).a;
+     float c48=texelFetch(previousMap,ij48+ivec2(0,1),0).a;
+     float d48=texelFetch(previousMap,ij48+ivec2(1,1),0).a;
+     stationary48*=smoothstep(1.5,4.,min(min(a48,b48),min(c48,d48)));
+    }
+    old=mix(old,past.rgb,0.9000*stationary48);
+   }
+   // The eye and projection are stationary for the few frames between
+   // walking and the native lens samples. Only jitter moves a branch
+   // across the sensor. Integrate the two estimates of this exact ray.
+   if(history.z>.5&&history.x>=.9999&&mask48>.999&&openSky>.999&&frame.a>.999){
+    vec2 heldPx53=(uv+previousJitter)*vec2(textureSize(previousMap,0))-gl_FragCoord.xy;
+    if(dot(heldPx53,heldPx53)<.000016){
+     vec3 resolved53=mix(c,old,keep);
+     float a53=dot(resolved53,Y),b53=dot(past.rgb,Y);
+     float contrast53=abs(a53-b53)/(.055+a53+b53);
+     float hold53=smoothstep(.17,.56,contrast53)*smoothstep(1.5,4.,min(z,past.a));
+     return mix(resolved53,past.rgb,.68*hold53);
+    }
+   }
   }
   return mix(c,old,keep);
  }
@@ -882,6 +1066,10 @@ void main(){
  #ifndef STORED
   vec3 outdoors=worldEye+worldAxes*vec3((2.*at-1.+shift)*lens,-1.)*z;
   bool woodland=outdoors.z< -8.47||outdoors.z>2.89||outdoors.x>9.08||outdoors.x<-.13;
+  #ifdef MOVING
+   vec4 diagLow48=vec4(0.);
+   vec3 diagHigh48=vec3(0.);
+  #endif
   if(woodland){
    // Filter unresolved contrast, especially needles against snow,
    // in local exposure space. Never put moving snow in the history.
@@ -891,10 +1079,16 @@ void main(){
     // view and the same ray traverses more than one layer of foliage.
     d*=mix(0.89,1.,history.y);
    #endif
-   vec3 c0=textureLod(lightMap,at+d,0.).rgb;
-   vec3 c1=textureLod(lightMap,at-d,0.).rgb;
-   vec3 c2=textureLod(lightMap,at+vec2(-d.x,d.y),0.).rgb;
-   vec3 c3=textureLod(lightMap,at+vec2(d.x,-d.y),0.).rgb;
+   vec4 diag0=textureLod(lightMap,at+d,0.); vec3 c0=diag0.rgb;
+   vec4 diag1=textureLod(lightMap,at-d,0.); vec3 c1=diag1.rgb;
+   vec4 diag2=textureLod(lightMap,at+vec2(-d.x,d.y),0.); vec3 c2=diag2.rgb;
+   vec4 diag3=textureLod(lightMap,at+vec2(d.x,-d.y),0.); vec3 c3=diag3.rgb;
+   #ifdef MOVING
+    // These four pre-existing taps bracket fine oblique highlights
+    // and needles that can miss both axial pairs. Preserve their mask.
+    diagLow48=min(min(diag0,diag1),min(diag2,diag3));
+    diagHigh48=max(max(c0,c1),max(c2,c3));
+   #endif
    vec3 tones=vec3(.22,.68,.1);
    vec3 mean=.25*(c0+c1+c2+c3);
    float variation=dot(max(max(c0,c1),max(c2,c3))-min(min(c0,c1),min(c2,c3)),tones);
@@ -936,7 +1130,7 @@ void main(){
  vec2 r=at-.5;c*=1.-.355*dot(r,r);
  #ifdef MOVING
   c=clamp(c,vec3(0.),vec3(48.));
-  gl_FragColor=vec4(historyResolve(c,frame,z,woodland),frame.a<.995?0.:z);
+  gl_FragColor=vec4(historyResolve(c,frame,z,woodland,diagLow48,diagHigh48),frame.a<.995?0.:z);
  #elif defined(STORED)
   // Compress linear values into four small sample buffers. Keep the
   // highlight range for the common tone mapper after reconstruction.
@@ -999,6 +1193,20 @@ void main(){
    // The same radiance step has a very different visible effect
    // on black bark and snow. Interpolate near a photographic midpoint.
    vec3 y=vec3(.22,.68,.1);
+   // Keep a narrow sunlit rim from dropping straight to black bark
+   // on the first dark sample. Bound in the same square-root light
+   // space as the exposure blend and scale RGB together.
+   if(stable>.999){
+    float newY53=dot(c,y),prevY53=dot(prior.rgb,y);
+    float jump53=(prevY53-newY53)/(.07+newY53+prevY53);
+    float bright53=smoothstep(.60,.75,jump53);
+    if(count<2.5&&bright53>0.){
+     float ratio53=1.92-.18*(count-1.);
+     float limit53=ratio53*ratio53*(newY53+.07)-.07;
+     vec3 cap53=prior.rgb*min(1.,limit53/max(.001,prevY53));
+     carried=mix(carried,max(carried,cap53),bright53);
+    }
+   }
    float fresh=sqrt(.07+dot(c,y)),fromWalk=sqrt(.07+dot(carried,y));
    c=mix(c,carried,hold*fresh/mix(fromWalk,fresh,hold));
   }else if(prior.a>0.){
@@ -1062,7 +1270,8 @@ export function createOptics(renderer){
   const reset=previous==null||dt>200||active||held!==selected||ladder!==rungs||light>.24;
   previous=now;lastDusk=dusk;held=selected;ladder=rungs;
   view.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
-  if(reset||!last.equals(view)){last.copy(view);settle=now+113;}
+  const samePose53=!reset&&last.equals(view);
+  if(!samePose53){last.copy(view);settle=now+113;}
   const moving=now<settle;
   // Sample only native-resolution frames. Hysteresis avoids alternating
   // walk quality when a slower room opens into a compact reading bay.
@@ -1090,7 +1299,7 @@ export function createOptics(renderer){
   scale=next;
   quality=low?0:lean?1:moving?Math.max(1,tier-1):tier;
   const draw=scale===1?(sharp??=pipeline(renderer,1,!lean,!low,motion,stop)):(travelling??=pipeline(renderer,walkScale,false,!low,motion,stop));
-  samples=draw(scene,camera,!moving&&!lean,restart||samples===0,quality,weight);
+  samples=draw(scene,camera,!moving&&!lean,restart||samples===0,quality,weight,samePose53);
  }};
 }
 function pipeline(renderer,scale,refine,traceable,motion,stop){
@@ -1124,7 +1333,7 @@ function pipeline(renderer,scale,refine,traceable,motion,stop){
    reflectionMap:traceable?sheen.texture:null};
  const finish=!motion&&pass((traceable?'#define TRACING\n':'')+develop,expose,true);
  const record=refine&&pass('#define TRACING\n#define STORED\n'+develop,expose);
- const previousClip=new THREE.Matrix4(),reproject=new THREE.Matrix4(),history=pair();
+ const previousClip=new THREE.Matrix4(),reproject=new THREE.Matrix4(),history=new THREE.Vector3();
  const follow=motion&&pass('#define TRACING\n#define MOVING\n'+develop,{...expose,previousMap:null,reproject,history,exposureShift:pair(),previousJitter:pair()});
  const show=motion&&pass(present,{image:null,px,jitterUV:pair(),crisp:scale<1?.105:0},true);
  const plates=refine?offsets.map(()=>buffer({type:THREE.UnsignedByteType,minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter})):[];
@@ -1167,7 +1376,7 @@ function pipeline(renderer,scale,refine,traceable,motion,stop){
   across.set(1.38*scale/bloom.width,0);up.set(0,1.38*scale/bloom.height);
  }
  renderer.info.autoReset=false;
- return (scene,camera,still,restart,detail,weight)=>{
+ return (scene,camera,still,restart,detail,weight,samePose53)=>{
   resize();plane.set(camera.near,camera.far);
   const p=camera.projectionMatrix.elements;
   lens.set(1/p[0],1/p[5]);
@@ -1188,6 +1397,7 @@ function pipeline(renderer,scale,refine,traceable,motion,stop){
    reproject.multiplyMatrices(previousClip,camera.matrixWorld);
    previousClip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
    history.x=valid?weight:0;
+   history.z=samePose53?1:0;
    // The projected current eye has x=y=w=0 for a pure turn or a lens
    // shift. Test once per frame in double precision, before GLSL.
    const projected=reproject.elements;

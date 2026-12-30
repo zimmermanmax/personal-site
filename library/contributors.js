@@ -177,6 +177,8 @@ const extra=Object.freeze({
  "4671": "Introduction by Jesmyn Ward",
  "4934": "Translated from Russian by Richard Pevear and Larissa Volokhonsky",
  "49455": "New translation by Richard Pevear and Larissa Volokhonsky",
+ "53969": "Translated by Edith Grossman",
+ "43785830": "Original book illustrated by Dianné Ruz",
  "51893": "Translation and preface by Walter Kaufmann",
  "5297": "Introduction by Jeffrey Eugenides",
  "54143": "New introduction by Hugh Thomson",
@@ -207,17 +209,77 @@ export const contributorNote=b=>extra[b.id]||'';
 const fold=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()
   .replace(/[’‘]/g,"'").replace(/[‐‑‒–—]/g,'-').replace(/\s+/g,' ').trim();
 const words=s=>fold(s).replace(/[.\-]/g,' ').replace(/\s+/g,' ');
+// Also index wording on the actual jackets and the original catalog names.
+const jacketTerms=Object.freeze({
+ "10127019": "How Today’s Entrepreneurs Use Continuous Innovation to Create Radically Successful Businesses",
+ "106835": "The Definitive Book on Value Investing",
+ "1153633": "A Selection from His Written and Spoken Words\nThe Mind of Napoleon: A Selection of His Written and Spoken Words\nThe Mind of Napoleon: A Selection from His Written and Spoken Words",
+ "12543": "Some Instructions on Writing and Life",
+ "12880": "A Journey Through Yugoslavia",
+ "1319": "Winning the Inner Creative Battle",
+ "136388457": "Writing Effective Prompts to Unlock AI Potentials\nPrompt Engineering: Writing Effective Prompt to Unlock AI Potentials: Prompts for ChatGPT (GPT-4), DALL-E, Midjourney & Stable Diffusion\nPrompt Engineering: Writing Effective Prompts to Unlock AI Potentials: Prompts for ChatGPT (GPT-4), DALL-E, Midjourney & Stable Diffusion",
+ "1377703": "How a Small Group of Radar Pioneers Won the Second World War and Launched a Technical Revolution",
+ "16619": "and Two Essays on America",
+ "18918646": "A True Story of Survival, Adventure, and the Most Incredible Rescue Mission of World War II",
+ "1993010": "Mary S. Schaeffer",
+ "204274500": "A Philosophical Case for Bitcoin",
+ "20518872": "Cixin Liu",
+ "20763722": "César Hidalgo",
+ "210193174": "An Autobiography",
+ "23270237": "Jimmy Raye, Duffy Daugherty, the Integration of College Football and the 1965–66 Michigan State Spartans",
+ "24375664": "Cixin Liu",
+ "25955": "An Inventory of Effects",
+ "272793": "F. W. Mote",
+ "29519": "A True Story",
+ "35031085": "Mary Shelley",
+ "3869": "Stephen Hawking",
+ "4030991": "A Memoir by the Creator of Nike",
+ "40745": "How We Can Learn to Fulfill Our Potential",
+ "41160292": "Stories",
+ "51893": "A Book for None and All",
+ "530415": "Richard W. Hamming",
+ "56756745": "366 Meditations on Power, Seduction, Mastery, Strategy and Human Nature",
+ "573009": "John Holt",
+ "57945316": "An Arcane History",
+ "602988": "Ernst Mayr",
+ "62050269": "Max Bennett",
+ "6275715": "The Classic Work on Communism in America During the Thirties\nThe Red Decade: The Classic Work on Communism in America During the Thirties",
+ "6480781": "An Autobiography",
+ "677285": "John D. Clark",
+ "7144": "Fyodor Dostoyevsky",
+ "727646": "An Application of Theoretical Sociology",
+ "9835060": "The Florida East Coast’s Key West Extension"
+});
+// Normalize only a complete, checksum-valid ISBN. An ISBN-10 converts
+// to its 978 form. There is no corresponding 10-digit 979 number.
+function standardNumber(raw){
+ const code=(raw||'').trim().toUpperCase().replace(/^ISBN(?:[-‐‑– ]?1[03])?\s*:?\s*/,'').replace(/[\s‐‑‒–—-]+/g,'');
+ let start;
+ if(/^\d{9}[\dX]$/.test(code)){
+  let v=0;
+  for(let j=0;j<10;j++)v+=(10-j)*(code[j]==='X'?10:Number(code[j]));
+  if(v%11)return '';
+  start='978'+code.slice(0,9);
+ }else if(/^97[89]\d{10}$/.test(code))start=code.slice(0,12);
+ else return '';
+ let sum=0;
+ for(let j=0;j<12;j++)sum+=(j%2?3:1)*Number(start[j]);
+ const canonical=start+String((10-sum%10)%10);
+ return code.length===10||code===canonical?canonical:'';
+}
 const dictionary=new WeakMap();
 export function contributorQuery(query){
- const q=fold(query),name=words(q);
+ const q=fold(query),name=words(q),isbn=standardNumber(query);
  return (b,section)=>{
   if(!q)return true;
   let entry=dictionary.get(b);
   if(!entry||entry.section!==section){
    const authors=[b.author,credit(b),contributorNote(b)].filter(Boolean).join(' ');
-   entry={section,line:fold([b.title,b.author,section,credit(b),contributorNote(b)].join(' ')),names:words(authors)};
+   entry={section,line:fold([b.title,b.author,section,credit(b),contributorNote(b),
+    b.id==='12589218'?'The Iliad and the Odyssey The Illiad and The Odyssey':''].join(' ')),names:words(authors),isbn:standardNumber(b.isbn),print:words(jacketTerms[b.id]||'')};
    dictionary.set(b,entry);
   }
-  return entry.line.includes(q)||(name.trim().length>1&&entry.names.includes(name));
+  if(isbn)return entry.isbn===isbn;
+  return entry.line.includes(q)||(name.trim().length>1&&(entry.names.includes(name)||entry.print.includes(name)));
  };
 }

@@ -275,7 +275,7 @@ export function heldBook(book,slot){
       body.userData.nativeBinding=true;
       // The packed back is the saved library description, not a scanned cover.
       if(packet.back==='files/back/'+id+'.png'&&book.description?.reviewStatus==='reviewed'){
-        const image=await new THREE.ImageLoader().loadAsync('./fireside/'+packet.back);
+        const image=await new THREE.ImageLoader().loadAsync('./fireside/'+packet.back+(id==='12589218'?'?v=48':''));
         if(!disposed){installPrint(backTexture,image);}
       }
     }));

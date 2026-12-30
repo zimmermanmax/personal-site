@@ -159,7 +159,10 @@ function illuminate(exterior,data,uniforms){
       node.geometry=g.index?g.toNonIndexed():g;
       prepareSprays(node.geometry,1042+i*13,types[i]==='EVERGREEN');
       // Blend cut edges over the sky and opaque terrain, before falling snow.
-      node.renderOrder=types[i]==='BOUGH_SNOW'?902:901;
+      // Fractional-coverage needles still write depth. A tie is broken
+      // by the material ID, which follows texture delivery order. Draw
+      // each native batch in a fixed order, below its frosting.
+      node.renderOrder=types[i]==='BOUGH_SNOW'?902:901+i/32;
     }
     if(data&&i>=19&&i<=21){
       // The native 21-vertex bank stones need a little seat in the snow.

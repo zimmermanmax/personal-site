@@ -32,7 +32,7 @@ float paneDepth(vec2 uv,vec4 bounds,vec2 law){
  float z=textureLod(paneDepthMap,clamp(uv,bounds.xy,bounds.zw),0.).r;
  return mix(law.x,law.y,z);
 }
-vec4 readPane(vec2 uv,vec4 tile,vec4 pose,vec3 ray,float oldPulse){
+vec4 readPane(vec2 uv,vec4 tile,vec4 pose,vec3 ray,float oldPulse,out vec3 hit49){
  vec2 at=tile.xy+tile.zw*uv;
  vec4 bounds=vec4(tile.xy+.5*panePx,tile.xy+tile.zw-.5*panePx);
  vec2 delta=tile.zw*(pose.xy+uv*pose.z);
@@ -62,10 +62,43 @@ vec4 readPane(vec2 uv,vec4 tile,vec4 pose,vec3 ray,float oldPulse){
  vec3 rgb=sampleLight.rgb;
  // Resolve the hearth light between captures. Restrict the change to
  // reflected points by the hearth so that tungsten fixtures stay steady.
- vec3 hit=vP+ray*(pose.w*t/max(.001,1.-t));
+ hit49=vec3(pose.w*t/max(.001,1.-t),pixels,sampleLight.a);
+ vec3 hit=vP+ray*hit49.x;
  float range=length((hit-vec3(.36,.45,-4.275))*vec3(.68,1.16,1.));
  rgb*=1.+2.15*(pulse-oldPulse)*(1.-smoothstep(.5,1.92,range));
  return vec4(rgb,sampleLight.a)*weight;
+}
+// Two hits imply two possible projections in each capture. Compare
+// their separation in atlas texels. If both captures could have
+// switched surfaces, the old crossfade is safer than an early handoff.
+float handoff49(vec3 latest,vec3 oldHit,vec2 distances,vec2 support,float current,float past){
+ if(current<=.0001||current+past<=.85||min(latest.z,oldHit.z)<=.96)return 0.;
+ float gap=abs(latest.x-oldHit.x);
+ vec2 pixels=vec2(latest.y,oldHit.y);
+ vec2 separation=pixels*distances*gap/((distances+latest.x)*(distances+oldHit.x));
+ vec2 confidence=smoothstep(vec2(.96),vec2(.999),support);
+ float raw=smoothstep(.96,.999,min(latest.z,oldHit.z));
+ float useNew=0.;
+ if(latest.y<oldHit.y&&support.x>.96){
+  float distinct=smoothstep(.02,.09,gap/(.65+min(latest.x,oldHit.x)));
+  float priority=1.-smoothstep(.58,1.,latest.y/max(.001,oldHit.y));
+  float exposure=1.-smoothstep(.62,2.35,separation.x);
+  useNew=smoothstep(1.,3.5,separation.y)*distinct*priority*exposure*confidence.y;
+  // The rear observation has room coverage but failed the geometric
+  // warp. The current sample has to be supported in its own capture.
+  float rejected49=(1.-smoothstep(.50,.97,support.y))*priority;
+  useNew=max(useNew,rejected49*exposure);
+ }
+ float delta=past*useNew*confidence.x*(.67*sqrt(current)*(1.-current));
+ // Retain part of a supported earlier observation when the current
+ // warp failed, never beyond the original overlap or through open sky.
+ if(support.y>.96&&support.x<.96){
+  float continuity49=1.-smoothstep(.55,1.9,separation.y);
+  float closer49=1.-smoothstep(.62,1.,oldHit.y/max(.001,latest.y));
+  float useOld=max(continuity49,closer49)*(1.-smoothstep(.5,.96,support.x))*confidence.y;
+  delta-=current*useOld*(.58*sqrt(past)*(1.-past));
+ }
+ return delta*raw*smoothstep(.85,.99,current+past);
 }
 vec3 glassView(vec3 e,vec3 p){
  int i;
@@ -81,12 +114,15 @@ vec3 glassView(vec3 e,vec3 p){
  if(fresh+prior<.0001)return e;
  vec3 ray=reflect(p-cameraPosition,n)/max(.04,dot(cameraPosition-p,n));
  vec4 tile=paneRegion[i];tile.y=blend.x;
- vec4 a=readPane(uv,tile,panePose[i],ray,blend.z);
+ vec3 recent49,previous49;
+ vec4 a=readPane(uv,tile,panePose[i],ray,blend.z,recent49);
  vec3 rgb=e+(a.rgb-e*a.a)*fresh;
  if(prior>.0001){
   tile.y=.5-tile.y;
-  vec4 b=readPane(uv,tile,paneOldPose[i],ray,blend.w);
+  vec4 b=readPane(uv,tile,paneOldPose[i],ray,blend.w,previous49);
   rgb+=(b.rgb-e*b.a)*prior;
+  float move49=handoff49(recent49,previous49,vec2(panePose[i].w,paneOldPose[i].w),vec2(a.a,b.a),fresh,prior);
+  rgb+=move49*((a.rgb-e*a.a)-(b.rgb-e*b.a));
  }
  return rgb;
 }

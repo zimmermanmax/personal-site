@@ -26,6 +26,7 @@ import {createPanes} from './panes.js';
 let reflectWindows,lightingRig,crop,optics,hearthFire,mechanisms,movingBooks,curation={};
 const shelfNames={'to-read':'Want to read','currently-reading':'Currently reading','read':'Read'};
 let currentReads={links:{}},catalog=[],layout=[],books,room,renderer,scene,camera,weather,inspection;
+let linkedCopy=window.self===window.top?parameters.get('book'):null;
 let selected=null,activeShelf='all',yaw=0,pitch=0,feet={x:4.8,y:2.4,z:0},seated=false,ladderMode=false,ready=false;
 let lastTime=0,time=0,hovered=null,hintUntil=0,drag=null,lastHover=0,returnView=null;
 let hoverDirty=true,pointerHere=false,hoverHint=false;
@@ -169,7 +170,7 @@ function startRoute(){
   toast('Walking to the fire · Drag or move to take over',2400);
   review.event('approach');
 }
-function approachFire(){
+function approachFire(){linkedCopy=null;
   if(!ready){destination='fireside';$('loading-fire').lastChild.textContent='Starting at the fire…';return;}
   stepBack();closeBook();releaseMouse();
   if(reduced){enterPlace('fireside');return;}
@@ -233,7 +234,7 @@ function lightButton(){
 $('light').onclick=()=>{hour=1-hour;lightButton();};
 $('to-fire').onclick=approachFire;$('loading-fire').onclick=approachFire;
 $('seat').onclick=toggleSeat;$('quiet').onclick=quiet;
-function openSearch(){document.querySelector('.room-actions').open=false;releaseMouse();if(!$('search-dialog').open)$('search-dialog').showModal();renderResults();$('query').focus();}
+function openSearch(){linkedCopy=null;document.querySelector('.room-actions').open=false;releaseMouse();if(!$('search-dialog').open)$('search-dialog').showModal();renderResults();$('query').focus();}
 function filteredBooks(query=$('query').value,shelf=activeShelf){
  const match=contributorQuery(query);
  return catalog.filter(b=>(shelf==='all'||b.shelf===shelf)&&match(b,curation.sectionLabels?.[layout.find(s=>s.bookId===b.id)?.section]||''));
@@ -270,7 +271,7 @@ function renderResults(){
     const text=document.createElement('span');text.append(textElement('span',b.title,'result-title'),textElement('span',credit(b),'result-author'));button.append(text,textElement('span',shelfNames[b.shelf],'result-shelf'));button.addEventListener('click',()=>selectBook(b.id));fragment.append(button);
   }$('results').replaceChildren(fragment);
 }
-function selectBook(id){
+function selectBook(id){linkedCopy=null;
   const b=catalog.find(x=>x.id===String(id));if(!b)throw new Error('Book not found.');
   stepBack();releaseMouse();$('search-dialog').close();if(selected===null&&camera)returnView={position:camera.position.clone(),yaw,pitch,feet:{...feet},seated,ladderMode};
   selected=b.id;inspection?.dispose();inspection=null;if(lightingRig)lightingRig.inspection.visible=true;
@@ -279,7 +280,7 @@ function selectBook(id){
   const cover=$('book-cover');cover.replaceChildren();if(b.cover){const img=document.createElement('img');img.src=b.cover;img.alt=`Cover of ${b.title}`;img.addEventListener('error',()=>img.replaceWith(textElement('span','Cover unavailable','missing-cover')),{once:true});cover.append(img);}else cover.append(libraryBoard(b,true));
   const facts=$('book-facts');facts.replaceChildren();for(const [name,value] of [['Contributor',contributorNote(b)],['Published',b.year],['Length',b.pages?`${b.pages} pages`:null],['Read',b.dateRead],['Added',b.dateAdded]]){if(value)facts.append(textElement('dt',name),textElement('dd',String(value)));}
   $('book-tags').textContent=b.tags?.length?b.tags.map(t=>t.replaceAll('_',' ')).join(' · '):'';
-  const description=$('book-description');description.replaceChildren();if(b.description?.reviewStatus==='reviewed'){description.append(textElement('h3','About this book'),textElement('p',b.description.text));const sources=document.createElement('details');sources.append(textElement('summary','Description sources'));for(const source of b.description.sources||[]){const a=textElement('a',source.title);a.href=source.url;a.target='_blank';a.rel='noopener noreferrer';sources.append(a);}description.append(sources);}
+  const description=$('book-description');description.replaceChildren();if(b.description?.reviewStatus==='reviewed'){description.append(textElement('h3','About this book'),textElement('p',b.description.text));const sources=document.createElement('details');sources.append(textElement('summary',b.id==='51893'?'Synopsis sources · other editions':'Description sources'));for(const source of b.description.sources||[]){const a=textElement('a',source.title);a.href=source.url;a.target='_blank';a.rel='noopener noreferrer';sources.append(a);}description.append(sources);}
   const review=$('book-review');review.replaceChildren();if(b.review){if(b.spoiler){const button=textElement('button','Show review (contains spoilers)');button.onclick=()=>review.replaceChildren(textElement('p',b.review));review.append(button);}else review.append(textElement('p',b.review));}
   const slot=layout.find(x=>x.bookId===b.id);$('book-location').textContent=slot?`${curation.sectionLabels?.[slot.section]||'Classification pending'} · ${slot.access==='desk'?'Currently reading · Writing desk':slot.case===16&&slot.wall==='South'?'Upstairs favourites':slot.access==='gallery'?'Upper gallery':slot.access==='ladder'?'Ladder shelves':'Ground floor'}`:'Shelf location unavailable';
   const goodreads=$('goodreads-link');goodreads.href=`https://www.goodreads.com/book/show/${encodeURIComponent(b.id)}`;
@@ -381,7 +382,7 @@ function toggleMechanism(key){
 function registerAgentTools(){
   const context=document.modelContext;if(!context?.registerTool)return;const lifecycle=new AbortController();window.addEventListener('pagehide',()=>lifecycle.abort(),{once:true});
   const tools=[
-    {name:'search_library_books',description:'Search Max’s current library catalog by title or author and Goodreads shelf.',inputSchema:{type:'object',properties:{query:{type:'string'},shelf:{type:'string',enum:['all','read','to-read','currently-reading']}},additionalProperties:false},annotations:{readOnlyHint:true,untrustedContentHint:true},execute(input){if(!input||typeof input!=='object'||(input.query!==undefined&&typeof input.query!=='string')||(input.shelf!==undefined&&!['all','read','to-read','currently-reading'].includes(input.shelf)))throw new Error('Invalid search.');const matches=filteredBooks(input.query||'',input.shelf||'all');return {total:matches.length,books:matches.slice(0,100).map(b=>({id:b.id,title:b.title,author:credit(b),shelf:b.shelf}))};}},
+    {name:'search_library_books',description:'Search Max’s current library catalog by title, author or ISBN and Goodreads shelf.',inputSchema:{type:'object',properties:{query:{type:'string'},shelf:{type:'string',enum:['all','read','to-read','currently-reading']}},additionalProperties:false},annotations:{readOnlyHint:true,untrustedContentHint:true},execute(input){if(!input||typeof input!=='object'||(input.query!==undefined&&typeof input.query!=='string')||(input.shelf!==undefined&&!['all','read','to-read','currently-reading'].includes(input.shelf)))throw new Error('Invalid search.');const matches=filteredBooks(input.query||'',input.shelf||'all');return {total:matches.length,books:matches.slice(0,100).map(b=>({id:b.id,title:b.title,author:credit(b),shelf:b.shelf}))};}},
     {name:'inspect_library_book',description:'Open a book from the catalog in the visible book inspection panel.',inputSchema:{type:'object',properties:{bookId:{type:'string'}},required:['bookId'],additionalProperties:false},annotations:{readOnlyHint:false,untrustedContentHint:true},execute(input){if(typeof input?.bookId!=='string')throw new Error('A Goodreads book ID is required.');return selectBook(input.bookId);}},
     {name:'navigate_library_room',description:'Move the visible camera to a named place in the room.',inputSchema:{type:'object',properties:{place:{type:'string',enum:Object.keys(places)}},required:['place'],additionalProperties:false},annotations:{readOnlyHint:false,untrustedContentHint:false},execute(input){if(!Object.hasOwn(places,input?.place)||!ready||!enterPlace(input.place))throw new Error('Place unavailable.');return {place:input.place};}},
   ];for(const tool of tools){try{Promise.resolve(context.registerTool(tool,{signal:lifecycle.signal})).catch(()=>{});}catch{}}
@@ -453,7 +454,7 @@ function pickBook(){
 async function initialize(){
   try{
     const enrichmentLoad=loadJSON('./data/book-enrichment.json').catch(error=>{console.warn('Book descriptions and additional covers could not load; the original collection remains available.',error);return {};});
-    const [data,locations,sections,reading,enrichment]=await Promise.all([loadJSON('./data/books.json'),loadJSON('./data/layout-v25.json'),loadJSON('./data/curation-v15.json'),loadJSON('./data/current-reads.json'),enrichmentLoad]);catalog=data.books.map(b=>({...b,title:b.id==="18915319"?"A Calendar of Wisdom: Daily Thoughts to Nourish the Soul, Written and Selected from the World’s Sacred Texts":b.title,description:enrichment.descriptions?.[b.id],...(enrichment.covers?.[b.id]?.reviewStatus==='reviewed'?{cover:enrichment.covers[b.id].path}: {}),...(enrichment.normalizedCovers?.[b.id]?{cover:enrichment.normalizedCovers[b.id].path}:{})}));layout=locations.books;curation=sections;currentReads=reading;const ids=new Set(catalog.map(b=>b.id));if(ids.size!==967||layout.length!==967||new Set(layout.map(s=>s.bookId)).size!==967||layout.some(s=>!ids.has(s.bookId)))throw new Error('Catalog and shelf assignment mismatch');
+    const [data,locations,sections,reading,enrichment]=await Promise.all([loadJSON('./data/books.json'),loadJSON('./data/layout-v25.json'),loadJSON('./data/curation-v15.json'),loadJSON('./data/current-reads.json'),enrichmentLoad]);catalog=data.books.map(b=>({...b,title:b.id==="1153633"?"The Mind of Napoleon: A Selection from His Written and Spoken Words":b.id==="136388457"?"Prompt Engineering: Writing Effective Prompts to Unlock AI Potentials: Prompts for ChatGPT (GPT-4), DALL-E, Midjourney & Stable Diffusion":b.id==="12589218"?"The Iliad and the Odyssey":b.id==="18915319"?"A Calendar of Wisdom: Daily Thoughts to Nourish the Soul, Written and Selected from the World’s Sacred Texts":b.title,description:enrichment.descriptions?.[b.id],...(enrichment.covers?.[b.id]?.reviewStatus==='reviewed'?{cover:enrichment.covers[b.id].path}: {}),...(enrichment.normalizedCovers?.[b.id]?{cover:enrichment.normalizedCovers[b.id].path}:{})}));layout=locations.books;curation=sections;currentReads=reading;const ids=new Set(catalog.map(b=>b.id));if(ids.size!==967||layout.length!==967||new Set(layout.map(s=>s.bookId)).size!==967||layout.some(s=>!ids.has(s.bookId)))throw new Error('Catalog and shelf assignment mismatch');
     $('collection-count').textContent=`${catalog.length.toLocaleString()} books · A woodland sanctuary`;$('loading-search').hidden=false;registerAgentTools();
   }catch(error){$('load-status').textContent='The collection could not load. Please refresh to try again.';console.error(error);return;}
   try{
@@ -496,7 +497,10 @@ async function initialize(){
       document.body.classList.add('quiet');
       $('quiet').style.display='none';
     }
-    const openBook=selected;ready=true;
+    // A local comparison can link to an exact catalog copy. A newer
+    // choice made during loading always wins over the initial link.
+    const openBook=selected??(linkedCopy&&catalog.some(b=>b.id===linkedCopy)?linkedCopy:null);
+    linkedCopy=null;ready=true;
     if(!enterPlace(destination))enterPlace('entrance');
     // The comparison viewer can request a fixed bookcase or alternate
     // angle. These positions are for the non-interactive frame only.
