@@ -397,7 +397,26 @@ export function finishLighting(shader,hour,held,pressed,frame){
           day*=(1.-.286*gallery)*(1.-jamb*(.19+.26*cornice));
           vec3 evening=mix(vec3(.886,1.06,1.097),vec3(.729,.983,1.12),smoothstep(4.,6.,-loc.z));
           evening*=.845+.275*smoothstep(1.51,2.02,loc.y)-.31*jamb;
-          envelope=mix(day,evening,bindingHour);
+          envelope=mix(day,evening,bindingHour);${printed66?`
+          // In the short run above the helmet the broad diffuse field
+          // includes the return from exposed jacket sides. Restrict
+          // the excess on the upright face, keeping the diffuse gain
+          // nearer the seven traced light measurements.
+          bool strip71=base>1.7&&base<1.9&&-loc.z<1.666;
+          // On the lower two bays beside the north opening, retain
+          // the separate moving occlusion from the ladder and rail.
+          bool glazed71=base<3.1&&-loc.z>5.50&&-loc.z<8.10;
+          if((strip71||glazed71)&&vBindingSize.w>0.){
+            float field71=dot(measured55.rgb,vec3(.2126,.7152,.0722));
+            float excess71=1.-1.045/max(1.045,field71);
+            float face71=smoothstep(.643,.946,facing);
+            float heel71=.57+.43*smoothstep(.010,.068,rise);
+            float transfer71=-.748*excess71;
+            if(glazed71)transfer71=.222*max(.0,.86-field71)-.195*excess71;
+            // One factor for all wavelengths. Keep the existing
+            // impression, fibre, foil and room reflections separate.
+            exposure*=1.+transfer71*face71*heel71*(1.-bindingHour);
+          }`:''}
         }
         visibility*=.57+.43*min(reveal,headLight);
         roomWindow*=.38+.62*openEnd;
@@ -462,7 +481,23 @@ export function finishLighting(shader,hour,held,pressed,frame){
     spec+=vec3(1.,.775,.563)*gallerySpec*mix(2.56,.602,bindingHour);
     outgoingLight+=spec*fresnel*polish*visibility*transmission.x*lip;
     outgoingLight*=envelope;
-    if(stacked)outgoingLight*=mix(vec3(1.,1.06,1.13),vec3(.493,.584,.646),bindingHour);
+    if(stacked){
+      outgoingLight*=mix(vec3(1.,1.06,1.13),vec3(.493,.584,.646),bindingHour);
+      // The reading shade screens the sky on the uprights. Its warm
+      // field follows the live desk shadow as other books are lifted.
+      vec2 lamp71=loc.xz-vec2(3.151,-3.022);
+      float readPool71=1.-smoothstep(.49,.58,dot(lamp71,lamp71));
+      float side71=1.-smoothstep(.14,.68,abs(bookN.y));
+      float receive71=side71*smoothstep(.83,1.66,armchair.x);
+      float direct71=smoothstep(1.79,2.30,armchair.x);
+      vec3 night71=vec3(.35,.105,-.135)-direct71*vec3(.105,.238,.347);
+      vec3 sky71=vec3(-.023,-.174,-.37)-direct71*vec3(.421,.372,.302);
+      // On the flat upper boards, the same centre estimate overstates
+      // the warm return from the wood. Retain their open sky light.
+      float up71=smoothstep(.64,.98,bookN.y)*smoothstep(.817,.895,loc.y);
+      vec3 board71=vec3(-.174,-.035,.161)*(bindingHour*up71);
+      outgoingLight*=1.+readPool71*(receive71*mix(sky71,night71,bindingHour)+board71);
+    }
   }
   #include <opaque_fragment>`);
 }

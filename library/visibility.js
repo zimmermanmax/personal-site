@@ -13,6 +13,15 @@ const apertures=[
 function groveVisibility(exterior){
   const view=new THREE.Frustum(),projection=new THREE.Matrix4();
   const previous=new THREE.Matrix4(),updates=[];
+  // Non-indexed spray triangles share the same sequential source.
+  let linear;
+  function linearOrder(n){
+    if(!linear||linear.length<n){
+      linear=new Uint32Array(2**Math.ceil(Math.log2(n)));
+      for(let i=0;i<linear.length;i++)linear[i]=i;
+    }
+    return linear.subarray(0,n);
+  }
   exterior.updateWorldMatrix(true,true);
   exterior.traverse(o=>{
     if(!o.isMesh||!o.visible||Array.isArray(o.material)||o.material.transparent)return;
@@ -59,6 +68,43 @@ function groveVisibility(exterior){
       boxes.push(box(x0,y0,z0,x1,y1,z1).applyMatrix4(o.matrixWorld).expandByScalar(.014));
     }
     o.material=[o.material];
+    // The visible triangles still appear in source order. Pack their
+    // original indices instead of redrawing short gaps between ranges.
+    if(!index&&g.attributes.sprig){
+      const order=linearOrder(n);
+      const stream=new THREE.BufferAttribute(new order.constructor(n),1);
+      stream.setUsage(THREE.DynamicDrawUsage);
+      stream.onUpload(function(){this.clearUpdateRanges();});
+      g.setIndex(stream);
+      const kept=new Uint32Array(boxes.length);
+      const spans=boxes.map((_,i)=>order.subarray(i*step,(i+1)*step));
+      updates.push(()=>{
+        let slot=0,count=0,first=n,end=0;
+        for(let i=0;i<boxes.length;i++)if(view.intersectsBox(boxes[i])){
+          const span=spans[i];
+          if(kept[slot]!==i+1){
+            kept[slot]=i+1;
+            stream.array.set(span,count);
+            first=Math.min(first,count);end=count+span.length;
+          }
+          count+=span.length;slot++;
+        }
+        if(first<end){
+          // A coarse object rejection can postpone the last upload.
+          // Include its outstanding range if this camera moves again.
+          for(const r of stream.updateRanges){
+            first=Math.min(first,r.start);end=Math.max(end,r.start+r.count);
+          }
+          stream.clearUpdateRanges();stream.addUpdateRange(first,end-first);
+          stream.needsUpdate=true;
+        }
+        o.visible=count>0;
+        if(!count)g.clearGroups();
+        else if(g.groups.length)g.groups[0].count=count;
+        else g.addGroup(0,count,0);
+      });
+      return;
+    }
     updates.push(()=>{
       // Bridge short gaps. This submits a little harmless offscreen
       // geometry in exchange for substantially fewer driver calls.
@@ -195,28 +241,43 @@ function visibleBindings67(crop,books){
     for(let i=0;i<retained.length;i++)retained[i]=i;
     streams.push(changed=>{
       visible.visible=owner.visible;
-      let dirty=false,n=visible.count;
+      // Keep the common prefix and suffix of the two ordered lists.
+      // On growth, restore all newly visible rows even if an old key remains.
+      let n=visible.count,first=n,end=0;
       if(changed){
         n=0;
         for(let i=0;i<indices.length;i++)if(live[indices[i]]){
-          if(retained[n]!==i){retained[n]=i;dirty=true;}
+          if(retained[n]!==i){
+            retained[n]=i;
+            if(n<first)first=n;
+            end=n+1;
+          }
           n++;
         }
-        if(n>visible.count)dirty=true;
+        if(n>visible.count)end=n;
         visible.count=n;
       }
       for(const p of pairs){
         const a=p[0],b=p[1];
-        if(!dirty&&p[2]===a.version)continue;
+        const edited=p[2]!==a.version;
+        const lo=edited?0:first,hi=edited?n:end;
         p[2]=a.version;
+        if(hi<=lo)continue;
         const v=a.array,d=b.array,w=a.itemSize;
-        for(let i=0,j=0;i<n;i++){
+        for(let i=lo,j=lo*w;i<hi;i++){
           const start=retained[i]*w;
           for(let k=0;k<w;k++)d[j++]=v[start+k];
         }
-        if(n){
-          b.clearUpdateRanges();b.addUpdateRange(0,n*w);b.needsUpdate=true;
-        }
+        // A pane, a pick or a culled draw may precede the upload. Merge
+        // with any pending interval. Discard its hidden tail, which is
+        // always restored on growth. Three clears the range on upload.
+        const pending=b.updateRanges[0];
+        if(pending){
+          const stop=Math.min(n*w,Math.max(pending.start+pending.count,hi*w));
+          pending.start=Math.min(pending.start,lo*w);
+          pending.count=stop-pending.start;
+        }else b.addUpdateRange(lo*w,(hi-lo)*w);
+        b.needsUpdate=true;
       }
     });
   }
@@ -228,6 +289,7 @@ function visibleBindings67(crop,books){
   return camera=>{
     crop(camera);
     clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
+    let membershipChanged=false;
     const changed=version!==volumes.instanceMatrix.version||!last.equals(clip);
     if(changed){
       last.copy(clip);version=volumes.instanceMatrix.version;
@@ -239,15 +301,16 @@ function visibleBindings67(crop,books){
       for(let i=0,j=0;i<items.length;i++,j+=16){
         // Stack order can change during inspection. All desk copies stay
         // enabled. A rotated door contributes its full projected extent.
-        if(items[i].access==='desk'){live[i]=1;continue;}
+        if(items[i].access==='desk'){if(!live[i])membershipChanged=true;live[i]=1;continue;}
         const x=a[j+12],y=a[j+13],z=a[j+14];
         const ex=.5*(Math.abs(a[j])+Math.abs(a[j+4])+Math.abs(a[j+8]))+.016;
         const ey=.5*(Math.abs(a[j+1])+Math.abs(a[j+5])+Math.abs(a[j+9]))+.016;
         const ez=.5*(Math.abs(a[j+2])+Math.abs(a[j+6])+Math.abs(a[j+10]))+.016;
         box.min.set(x-ex,y-ey,z-ez);box.max.set(x+ex,y+ey,z+ez);
-        live[i]=view.intersectsBox(box)?1:0;
+        const bit=view.intersectsBox(box)?1:0;
+        if(live[i]!==bit){live[i]=bit;membershipChanged=true;}
       }
     }
-    for(const update of streams)update(changed);
+    for(const update of streams)update(membershipChanged);
   };
 }

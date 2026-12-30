@@ -528,6 +528,13 @@ export function signatures(material,held=false){
             float side68=smoothstep(.052,.82,dot(vec2(.225,1.),wall61));
             float open68=smoothstep(.05,.134,room61);
             float return68=.159-.975*side68-.11*open68+.22*(front68-.5);
+            // The taller board toward +Z sees the north opening. Its
+            // diffuse return falls away as the opposite book rises.
+            // Keep the narrow contact shadow at the sewn edge.
+            float board72=smoothstep(.016,.064,height61.x)*smoothstep(.72,.99,wall61.x);
+            float open72=1.-smoothstep(.38,.84,wall61.y);
+            float seam72=.74+.26*smoothstep(.0025,.010,lateral61.x);
+            return68+=0.96*board72*open72*seam72*(1.-bindingHour);
             float skylight68=1.134*front68-.761+.461*(open68-.5)+.121*(wall61.x-.3);
             float landing68=(.32-.637*smoothstep(.69,2.82,-at61.z))*(1.-smoothstep(2.82,4.78,-at61.z));
             float top68=.085-.347*front68+.157*(wall61.x-.23)+landing68;

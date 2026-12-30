@@ -512,6 +512,24 @@ const surface=/* glsl */`
         direct*=mix(vec3(1.),vec3(1.08,1.046,1.01),snow*(1.-dusk));
       #endif
       float interior=windowLight();
+      #if defined(BIRCH) || (defined(TERRAIN) && !defined(GRAVEL) && !defined(BANK))
+        // Daylight returned by the snowy clearing under the two yellow
+        // birches northwest of the house. Correct only the indoor grade.
+        float clearing71=interior*smoothstep(9.9,12.,-p.z)*(1.-smoothstep(14.4,16.5,-p.z));
+        clearing71*=smoothstep(-11.,-8.,p.x)*(1.-smoothstep(-2.,.25,p.x));
+        #ifdef BIRCH
+          // The lower hemisphere seen by a diffuse vertical stem is
+          // half the sphere. The snow contributes less above the crown.
+          float lower71=.5*(1.-clamp(n.y,-1.,1.));
+          lower71*=1.-smoothstep(5.2,10.,p.y);
+          bounce+=vec3(.276,.333,.325)*(lower71*clearing71);
+        #else
+          // Preserve trunk contacts and the shaded bank. Exposed snow
+          // returns some skylight between neighbouring snow surfaces.
+          float open71=smoothstep(.39,.64,visible)*snow*clearing71;
+          bounce+=bounce*vec3(.31,.39,.25)*open71;
+        #endif
+      #endif
       vec3 radiance=albedo*(bounce*mix(1.,.51,interior)+direct*mix(1.,.213,interior));
       radiance+=vec3(.97,.91,.83)*sheen*exposed*pow(max(0.,dot(normalize(sunDir+eye),n)),12.);
     #endif

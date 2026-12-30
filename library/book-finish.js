@@ -75,7 +75,7 @@ function readableInk(color){
   const bg=luminance(color),dark='#272921',light='#f3ead8',contrast=ink=>{const l=luminance(ink);return (Math.max(bg,l)+.05)/(Math.min(bg,l)+.05);};
   return contrast(dark)>contrast(light)?dark:light;
 }
-export function paintBookBack(canvas,book,color,aspect){
+export function paintBookBack(canvas,book,color,aspect,creditLines71=null){
   if(!Number.isFinite(aspect)||aspect<=0)throw new Error('Invalid book board aspect: '+book.id);
   canvas.width=900;canvas.height=Math.round(900/aspect);
   const ctx=canvas.getContext('2d'),w=canvas.width,h=canvas.height,k=Math.min(1,h/1150),m=Math.round(78*k),ink=readableInk(color);
@@ -85,7 +85,15 @@ export function paintBookBack(canvas,book,color,aspect){
   const title=book.title.split(':')[0].replace(/\s*\([^)]*\)\s*$/,'');
   const titleSize=Math.max(34,46*k);ctx.font=`${titleSize}px Georgia`;const titleLines=wrapped(ctx,title,w-2*m);let y=110*k;
   for(const line of titleLines){ctx.fillText(line,m,y);y+=titleSize*1.22;}
-  y+=18*k;ctx.font=`${Math.max(22,26*k)}px Georgia`;for(const line of wrapped(ctx,book.author,w-2*m)){ctx.fillText(line,m,y);y+=36*k;}
+  y+=18*k;ctx.font=`${Math.max(22,26*k)}px Georgia`;
+  if(creditLines71){
+    // Keep the same line height and reserve the footer. Allow for wider
+    // fallback fonts without affecting the title or description.
+    const width=w-2*m;
+    const longest=Math.max(...creditLines71.map(line=>ctx.measureText(line).width));
+    if(longest>width)ctx.font=`${Math.max(22,Math.floor(26*k*width/longest))}px Georgia`;
+    for(const line of creditLines71){ctx.fillText(line,m,y,width);y+=36*k;}
+  }else for(const line of wrapped(ctx,book.author,w-2*m)){ctx.fillText(line,m,y);y+=36*k;}
   y+=48*k;ctx.globalAlpha=.35;ctx.fillRect(m,y,w-2*m,1.5);ctx.globalAlpha=1;y+=46*k;
   const text=book.description?.reviewStatus==='reviewed'?book.description.text:'';
   const content=text||'A description is being prepared for this book.';

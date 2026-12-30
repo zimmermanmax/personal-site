@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {createHeightSampler} from './height-sampler.js';
+import {winterLens53} from './snow-material.js';
 
 // A broad height test skips exact triangle lookups until a flake comes
 // within reach of the snow, pond or roof. It never replaces those surfaces.
@@ -216,9 +217,17 @@ export function createSnowfall(scene, roofTriangles, terrainTriangles) {
       const rate=continuous?1/Math.max(.013,step67):0;
       prior.motion.set(dx*rate,dy*rate,dz*rate,0);
       if(rate&&dx*dx+dy*dy+dz*dz>1e-14)prior.motion.w=Math.max(.013,cadence67);
+      prior.pivot73=continuous&&prior.motion.w===0;
       prior.x=m[12];prior.y=m[13];prior.z=m[14];prior.tick=tick67;
     }
     observer67.value.copy(prior.motion);
+    // A turn uses one exposure of the falling crystal. Below 40 Hz the
+    // shorter shutter can leave part of its trajectory unsampled. Use
+    // the walking interval (up to 1/30 s) with zero eye velocity. This
+    // preserves the radial profile and adds no rotational streak.
+    if(prior.pivot73&&winterLens53.value>.5&&cadence67>cadence65+.000001){
+      observer67.value.set(0,0,0,Math.max(.013,cadence67));
+    }
   };
   snow.name='Quiet snowfall';snow.frustumCulled=false;snow.raycast=()=>{};scene.add(snow);
   let cadence65=0,cadence67=0;

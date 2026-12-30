@@ -3,6 +3,7 @@ import { stampLight } from './book-light.js';
 // Blender meshes use X for the stack, Y toward the spine and Z toward the head.
 // In the reader the front faces the camera and the spine sits on its left.
 import * as THREE from 'three';
+import { credit } from './contributors.js';
 import { paintBookBack, createShelfPaperMaterial } from './book-finish.js';
 import { tailpiece62, enrich, grain, nativeFold, foldReturns, roundedCase, handDetails, nativeCordMaterial, cordDye, threadPitch, threadStock, liningDepth, jacketGeometry, cutLeaves, wrap, shelfLight, handLight } from './binding-tools.js';
 import { stock, finishRoughness, signatures, detailTile, jacketPreview61 } from './shelf-press.js';
@@ -262,9 +263,21 @@ export function heldBook(book,slot){
     const t=canvasTexture(swatch(color));plate(true,t,d,h,true);titlePlate('covers',print.fore,t);
   }
   const backCanvas=document.createElement('canvas');
+  let creditLines71=null;
   if(book.description?.reviewStatus==='reviewed'&&book.description.text){
-    paintBookBack(backCanvas,book,color,d/h);
-    tailpiece62(backCanvas,copy,false);
+    const full=credit(book);
+    if(full&&full!==book.author&&book.description.bookId===id&&(!slot||slot.bookId===id)){
+      // Fit long credits between whole names or roles. Use the approved
+      // string itself, without maintaining a second copy of the wording.
+      const cut=({16248652:43,17397466:29,28375091:47,28820024:35,
+                  337517:26,62961070:46,79766:57})[id];
+      creditLines71=cut&&full[cut]===' '?[full.slice(0,cut),full.slice(cut+1)]:[full];
+    }
+    // The saved library descriptions used the catalog paper and light
+    // footer ink. The gallery has always used the live press palette.
+    const saved71=creditLines71&&slot&&!(slot.wall==='South'&&slot.case!==0)&&/^#[a-f0-9]{6}$/i.test(book.color);
+    paintBookBack(backCanvas,book,saved71?book.color:color,d/h,creditLines71);
+    tailpiece62(backCanvas,copy,false,saved71?backCanvas:null);
   }else{
     blankReverse(backCanvas,id,color,d/h);
   }
@@ -310,7 +323,8 @@ export function heldBook(book,slot){
       if(geometry[3])fittings.native();
       body.userData.nativeBinding=true;
       // The packed back is the saved library description, not a scanned cover.
-      if(packet.back==='files/back/'+id+'.png'&&book.description?.reviewStatus==='reviewed'){
+      // Keep the corrected description in place when the native mesh arrives.
+      if(!creditLines71&&packet.back==='files/back/'+id+'.png'&&book.description?.reviewStatus==='reviewed'){
         const image=await new THREE.ImageLoader().loadAsync('./fireside/'+packet.back+(id==='12589218'?'?v=48':''));
         if(!disposed){
           if(tailpiece62(backCanvas,copy,false,image))backTexture.needsUpdate=true;

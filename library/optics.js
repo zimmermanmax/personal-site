@@ -288,6 +288,17 @@ vec4 traceReflection(){
  return vec4(incoming,1.)*(trust*fresnel*finish.x);
 }
 void main(){gl_FragColor=traceReflection();}`;
+const northPane72=`float pane68(vec2 uv,float z){
+ if(z<=1.5||worldEye.z<=-8.409||worldEye.z>=2.89)return 0.;
+ vec3 path=worldAxes*vec3((2.*uv-1.+shift)*lens,-1.)*z;
+ float beyond=-8.409-worldEye.z-path.z;
+ if(beyond<=.20)return 0.;
+ // The segment must actually cross the glazed opening.
+ vec2 atPane=worldEye.xy+path.xy*((-8.409-worldEye.z)/path.z);
+ float edge=min(min(atPane.x,9.-atPane.x),min(atPane.y-.74,6.32-atPane.y));
+ return smoothstep(.02,.24,edge)*smoothstep(.20,.93,beyond);
+}
+`;
 const develop=cameraSpace+`
 uniform sampler2D lightMap,shadeMap,bloomMap;
 uniform vec3 worldEye;
@@ -755,7 +766,7 @@ vec3 plankLight(vec3 c,vec3 direct,float depth){
  uniform sampler2D reflectionMap;
 #endif
 #ifdef MOVING
- uniform sampler2D previousMap;
+ ${northPane72} uniform sampler2D previousMap;
  uniform mat4 reproject;
  uniform vec3 history;
  uniform vec2 previousJitter;
@@ -1196,20 +1207,50 @@ vec3 plankLight(vec3 c,vec3 direct,float depth){
    // under one corner of its footprint. Reject any moving or foreground
    // tap before accepting a fractional correction. Near exact centres
    // only the previously tested centre can materially contribute.
+   // A fixed eye sees the same room reflection and the same forest
+   // ray at every depth. The north glass display correction increases
+   // the response to changes in the centre sample by up to 0.51.
+   // Balance part of that gain with the registered observation, only
+   // while its footprint still carries the fine band of the edge.
+   float balance72=0.;
+   if(history.z<.5&&history.x>=.9999&&openSky>.999&&diagLow48.a>.999&&
+      frame.a>.999&&veil61<=0.&&depthWeight>.5&&fixed48>.01&&shiftLight<.35){
+    float window72=pane68(at,z);
+    if(window72>0.){
+     // The projected grate has a moving flame even on a pure turn.
+     vec3 ray72=normalize(worldAxes*unproject(at,z));
+     vec3 stove72=vec3(.411,.408,-12.473)-worldEye;
+     vec3 miss72=stove72-max(0.,dot(ray72,stove72))*ray72;
+     float stable72=smoothstep(.22,.65,dot(miss72,miss72));
+     vec2 slope72=vec2(dot(a-b,Y),dot(d-e,Y))*gain.x;
+     float power72=dot(slope72,slope72);
+     float scale72=.013+dot(c,Y);
+     float support72=power72/(power72+.02*scale72*scale72);
+     float agree72=smoothstep(.5,.99,depthWeight)*(1.-smoothstep(.10,.35,shiftLight));
+     balance72=.24*window72*fixed48*stable72*support72*agree72;
+    }
+   }
    vec3 effect48=abs(old-initial48);
-   if(max(max(effect48.x,effect48.y),effect48.z)>.00001&&dot(phase48,1.-phase48)>.0002){
+   bool altered72=max(max(effect48.x,effect48.y),effect48.z)>.00001;
+   if((altered72||balance72>0.)&&dot(phase48,1.-phase48)>.0002){
     ivec2 dims48=textureSize(previousMap,0);
     ivec2 base48=ivec2(floor((uv+previousJitter)*vec2(dims48)-.5));
-    if(any(lessThan(base48,ivec2(0)))||any(greaterThanEqual(base48+ivec2(1),dims48)))old=initial48;
+    if(any(lessThan(base48,ivec2(0)))||any(greaterThanEqual(base48+ivec2(1),dims48))){
+     if(altered72)old=initial48;
+     balance72=0.;
+    }
     else{
      float n048=texelFetch(previousMap,base48,0).a;
      float n148=texelFetch(previousMap,base48+ivec2(1,0),0).a;
      float n248=texelFetch(previousMap,base48+ivec2(0,1),0).a;
      float n348=texelFetch(previousMap,base48+ivec2(1,1),0).a;
      float near48=min(min(n048,n148),min(n248,n348));
-     old=mix(initial48,old,smoothstep(2.,5.,near48));
+     if(altered72)old=mix(initial48,old,smoothstep(2.,5.,near48));
+     balance72*=smoothstep(2.,5.,near48);
     }
    }
+   // Keep the original clamps. A unit input still has unit gain.
+   keep+=(1.-keep)*balance72/(1.+balance72);
 
 
    // An axial neighbour one source pixel away also needs the
@@ -1477,17 +1518,7 @@ const offsets=[[-.375,-.125],[.375,.125],[.125,-.375],[-.125,.375]];
 // a reprojected view of the same branches. Repair the walking image
 // only on display. It never supplies sharpened pixels to later walks.
 const canopy68=`
-float pane68(vec2 uv,float z){
- if(z<=1.5||worldEye.z<=-8.409||worldEye.z>=2.89)return 0.;
- vec3 path=worldAxes*vec3((2.*uv-1.+shift)*lens,-1.)*z;
- float beyond=-8.409-worldEye.z-path.z;
- if(beyond<=.20)return 0.;
- // The segment must actually cross the glazed opening.
- vec2 atPane=worldEye.xy+path.xy*((-8.409-worldEye.z)/path.z);
- float edge=min(min(atPane.x,9.-atPane.x),min(atPane.y-.74,6.32-atPane.y));
- return smoothstep(.02,.24,edge)*smoothstep(.20,.93,beyond);
-}
-vec3 branch68(sampler2D plate,vec2 uv,vec3 original,vec3 displayed,float mask){
+${northPane72}vec3 branch68(sampler2D plate,vec2 uv,vec3 original,vec3 displayed,float mask){
  if(mask<=0.)return displayed;
  // Integer spacing on the output lattice keeps a negative snow tag
  // from being interpolated together with a positive surface depth.

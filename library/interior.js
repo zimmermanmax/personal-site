@@ -825,6 +825,7 @@ void main(){
  bool edgeCord65=k==5&&vUV.x< -2.&&abs(vUV.y+64.)<2.;
  bool piping65=vStyle.r>.83;
  if(edgeCord65){axis=0.;seed=(piping65?78.:162.)/255.;}
+ float cottonCoverage71=1.;
  vec3 col=vMatter;
  vec3 receivingNormal=N;
  bool arm60=k==4&&vUV.x< -5.;
@@ -1004,6 +1005,14 @@ void main(){
    nudge=vec3(peel,wear*.34,-peel)*.019;
    if(k==34)col*=1.+.046*wear+.109*peel;
   }
+ }else if(k==5&&axis>6.5){
+  // The first two channels store irradiance-independent red pigment
+  // times area, and covered area. All four dyes follow the same locus.
+  vec2 thread71=textureGrad(kilims,vUV,sx60,sy60).rg;
+  float tea71=thread71.x/max(.001,thread71.y);
+  cottonCoverage71=thread71.y;
+  col=max(vec3(.026),vec3(tea71,.80565*tea71-.015815,.51348*tea71-.011665));
+  r=.864;
  }else if((k==5&&axis>3.5)||k==15){
   // Use the same palette and cloth modulation as the rest of the room.
   // Fade each yarn axis independently before its period drops below two pixels.
@@ -4078,7 +4087,7 @@ void main(){
   }
  }
  if(k==11)rgb*=field64*deskLines(p,receivingNormal,deskFootprint);
- gl_FragColor=vec4(rgb,1.);
+ gl_FragColor=vec4(rgb,cottonCoverage71);
  #ifdef GUARD45
   // Integrate both edges. Very thin thread remains proportional to its
   // projected width, while the centre of the coated bar stays opaque.
@@ -4401,6 +4410,98 @@ function doors61(geo,record,stock){
  }
  return n>0;
 }
+// The study kilim has 1,398 cotton ends on each side, of radius 0.79 mm.
+// Integrate premultiplied pigment and coverage together, following the
+// measured sag of the yarn bundles. Retain the original 3D overcast knots.
+async function cotton71(){
+ const data=await packedBytes('warp69.bin');
+ if(data.length!==2*(128*4096*2+513*17))throw Error('Cotton field dimensions');
+ return data;
+}
+function edge71(source,record,bytes,material){
+ if(!bytes||record.n!==31104||record.z!==146676)return;
+ const west=record.id===49;
+ if(west?record.area!=='threads01':record.id!==51||record.area!=='threads21')return;
+ const attrs=source.attributes,indices=source.index.array,marks=attrs.finish.array;
+ const hues=west?[52,108,164,220]:[55,111,167,254];
+ const loose=i=>hues.includes(marks[4*i+3]);
+ let count=0;
+ for(let i=0;i<indices.length;i+=3)if(loose(indices[i]))count++;
+ if(count!==27456)return;
+ const nx=16,ny=512,row=nx+1,total=row*(ny+1),base=west?0:128*4096*2+total;
+ const c=Math.cos(.035),s=Math.sin(.035),span=2.78528;
+ const geo=new THREE.BufferGeometry(),fields={},tris=new Uint16Array(nx*ny*6);
+ for(const [key,a]of Object.entries(attrs)){
+  if(key==='normal')continue; // Accumulate triangle normals in float.
+  const attr=new THREE.BufferAttribute(new a.array.constructor(a.itemSize*total),a.itemSize,a.normalized);
+  geo.setAttribute(key,attr);fields[key]=attr.array;
+ }
+ // Carry the existing bake. Integrate the incident sky, fire and lamp
+ // measurements over 43.5 mm of cotton, away from the shaded underside.
+ // For the packed visibility pairs, average each nibble independently.
+ const names=['keys','fieldSky','fieldLamp','accessibility','warmth','bounce'];
+ const columns=64,bands=Array.from({length:columns+1},()=>new Float32Array(21));
+ for(let i=0;i<record.n;i++){
+  if(!loose(i)||attrs.normal.getY(i)<.16)continue;
+  const x=attrs.position.getX(i)-4,z=attrs.position.getZ(i)+3.87;
+  const v=Math.min(columns-.0001,Math.max(0,columns*(.5+(s*x-c*z)/span))),j=Math.floor(v);
+  for(let a=j;a<=j+1;a++){
+   const weight=(1.-Math.abs(v-a))*attrs.normal.getY(i);
+   const group=bands[a];group[0]+=weight;
+   let t=1;
+   for(const key of names){
+    const {array,itemSize}=attrs[key];
+    for(let k=0;k<itemSize;k++){
+     const value=array[itemSize*i+k];
+     if(key==='keys'){group[t++]+=weight*(value>>4);group[t++]+=weight*(value&15);}
+     else group[t++]+=value*weight;
+    }
+   }
+  }
+ }
+ if(bands.some(b=>b[0]<.0001))return;
+ for(const b of bands)for(let i=1;i<b.length;i++)b[i]/=b[0];
+ const {position,uv}=geo.attributes;
+ let q=0;
+ for(let j=0;j<=ny;j++){
+  const r=Math.min(columns-1,j>>3),t=j/8-r;
+  const at=k=>Math.round((1.-t)*bands[r][k]+t*bands[r+1][k]);
+  for(let i=0;i<=nx;i++){
+   const a=j*row+i,x=(west?-1:1)*(1.875+.0896*i/nx),y=span*(j/ny-.5);
+   const h=.009+bytes[base+128*4096*2+a]/16200;
+   position.setXYZ(a,4+c*x+s*y,h,-3.87+s*x-c*y);
+   uv.setXY(a,i/nx,j/ny);
+   fields.pigment.set([174,151,122,5],4*a);
+   fields.finish.set([219,0,7,0],4*a);
+   let l=1;
+   for(const key of names){
+    const sz=attrs[key].itemSize;
+    for(let k=0;k<sz;k++){
+     fields[key][a*sz+k]=key==='keys'?16*at(l++)+at(l++):at(l++);
+    }
+   }
+   if(i===nx||j===ny)continue;
+   const b=a+1,d=a+row,e=d+1;
+   tris[q++]=a;tris[q++]=west?d:b;tris[q++]=e;
+   tris[q++]=a;tris[q++]=e;tris[q++]=west?b:d;
+  }
+ }
+ geo.setIndex(new THREE.BufferAttribute(tris,1));geo.computeVertexNormals();
+ geo.computeBoundingBox();geo.computeBoundingSphere();
+ const tex=new THREE.DataTexture(bytes.subarray(base,base+128*4096*2),128,4096,THREE.RGFormat);
+ tex.minFilter=THREE.LinearMipmapLinearFilter;tex.magFilter=THREE.LinearFilter;
+ tex.generateMipmaps=true;tex.anisotropy=8;tex.needsUpdate=true;
+ const mat=material(west?'warpWest':'warpEast');
+ mat.transparent=true;mat.depthWrite=false;mat.forceSinglePass=true;
+ mat.uniforms.kilims.value=tex;
+ const edge=new THREE.Mesh(geo,mat);
+ edge.name=west?'Study kilim / hearth fringe':'Study kilim / gallery fringe';
+ // Only retire the sparse old spans after the replacement is ready.
+ for(let i=0;i<indices.length;i+=3){
+  if(loose(indices[i]))indices[i]=indices[i+1]=indices[i+2]=0;
+ }
+ return edge;
+}
 async function grain61(){
  // The original 2048 x 640 R8 is first, then three narrow cuts.
  // Build the lower door levels before putting new grain in the gaps.
@@ -4633,6 +4734,7 @@ export async function loadInterior(meta,manifest,rig,progress){
   all.reflectionMap=await radiance(small);connectBookLight(all.reflectionMap,rig.pulse,root.userData.railPosition);progress((++downloaded)*.44/(Object.keys(meta.images).length+3));
  }
  const leather60=rolledStock60().catch(()=>null);
+ const loom71=cotton71().catch(()=>null);
  const wood61=grain61().catch(()=>null);
  const upper63=mantel63().catch(()=>null);
  const textures=Promise.all([indirect().then(r=>all.indirectMap=r),...Object.entries(meta.images).map(([name,file])=>pic(name,base+file)),pic('kilims','./assets/light30/kilims.png'),pic('penumbra','./assets/light30/contact.png'),probes()]);
@@ -4678,7 +4780,7 @@ export async function loadInterior(meta,manifest,rig,progress){
  }).catch(error=>{console.warn('Using room fill light',error);return null;});
  const props=packedBytes('keepsakes.bin');
  const jobs=Array.from({length:meta.parts},(_,i)=>packedBytes(i));
- const [projection,bounceField,stock60,walnut61,panel63]=await Promise.all([lamps,transport,leather60,wood61,upper63]);let first=0;
+ const [projection,bounceField,stock60,walnut61,panel63,weft71]=await Promise.all([lamps,transport,leather60,wood61,upper63,loom71]);let first=0;
  if(stock60)all.rolled60=stock60.texture;
  if(walnut61)all.wood61=walnut61;
  if(panel63)all.wood63=panel63;
@@ -4743,6 +4845,10 @@ export async function loadInterior(meta,manifest,rig,progress){
    if(hide60&&record.id===18)print64(geo,record,stock60);
    const ink61=doors61(geo,record,walnut61);
    const cut63=panels63(geo,record,panel63);
+   if(record.id===49||record.id===51){
+    const edge=edge71(geo,record,weft71,material);
+    if(edge)groups[record.group].add(edge);
+   }
    const mesh=new THREE.Mesh(geo,material(cut63?'wood63':ink61?'wood61':hide60?'rolled60':record.tex));
    if(record.tex==='bottle')transmission(mesh);
    mesh.name='Library / '+record.area+' / '+record.tex;mesh.userData.sector=record.area;
