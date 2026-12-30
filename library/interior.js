@@ -305,6 +305,27 @@ void main(){
     float depth=smoothstep(1.1,2.7,p.y)*(1.-smoothstep(3.13,4.6,p.y));
     float source=1.15-.54*edgeShade+.142*sideLight*depth;
     r0=r0*mix(source,1.09,dusk)+snowFill*(1.-dusk);
+
+    if(p.z< -8.35){
+     // At a shallow angle the reflected room dominates. The deep
+     // window reveal shadows the nearest sky at normal incidence.
+     float skim=1.-smoothstep(.19,.49,incident);
+     float end=1.-smoothstep(.48,2.67,p.x);
+     float exposed=1.-smoothstep(.7,1.5,p.y);
+     float day=1.-dusk;
+     float farSide=smoothstep(.43,.81,incident);
+     float inner=day*skim*(.44+.56*end);
+     float cold=day*(.29+.71*farSide);
+     float reflection=1.+0.29*inner;
+     r0*=reflection;
+     float absorption=cold*0.136*(.62+.38*exposed);
+     float snowEdge=day*0.095*contact*(1.-.72*skim);
+     scatter*=1.-snowEdge;
+     alpha+=(1.-alpha)*absorption;
+     // A weak cool return from the exterior face at the broadest angles.
+     vec3 veil=vec3(.81,.899,1.);
+     scatter+=veil*0.018*inner;
+    }
     r0=(r0*reflectance+scatter*mix(1.,.018,dusk))/max(.01,alpha);
     // Raised, exposed south lights. A layer of rime scatters the
     // bright overcast into the pane and attenuates the distant wood.

@@ -142,7 +142,7 @@ function blankReverse(canvas,id,color,aspect){
 export function heldBook(book,slot){
   const id=book.id,print=stock(id),{color,finish}=print;
   const h=slot?.height||.27,w=slot?.width||.052,d=slot?.depth||.18;
-  const copy={...slot,print,width:w,height:h,depth:d,bookId:id};
+  const copy={...slot,book,print,width:w,height:h,depth:d,bookId:id};
   const scale=.76/h,board=Math.min(.0025,w*.08);
   const group=new THREE.Group(),binding=new THREE.Group(),body=new THREE.Group();
   group.rotation.set(-.055,.48,0);group.add(binding);binding.scale.setScalar(scale);binding.add(body);

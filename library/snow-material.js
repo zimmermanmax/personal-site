@@ -262,6 +262,11 @@ const surface=/* glsl */`
           albedo*=scars*(.63+moisture*.74);
         #else
           albedo*=vec3(1.14,1.16,1.23)*(.50+.89*fleck+.36*moisture);
+          // The bark UV runs once around a stem. A large fraction of
+          // a turn in one pixel marks an unresolved twig or grazing rim.
+          // Keep some opacity even on the thinnest side of the cylinder.
+          float turn=length(vec2(dFdx(vCoordinates.x),dFdy(vCoordinates.x)));
+          alpha=1.-.53*smoothstep(.179,.78,turn);
           n=bump;
         #endif
         float rim=smoothstep(.29,.77,normalize(vNorm).y+.39*(moisture-.5));
@@ -303,9 +308,22 @@ const surface=/* glsl */`
         alpha*=1.+.59*(1.-alpha);
         alpha*=1.-.31*smoothstep(.010,.055,invArea);
         #ifdef TRANSPLANT
-          if(vRole<1.5||vRole>5.5)alpha=1.;
+          if(vRole<1.5||vRole>5.5){
+            // No bark UVs on these specimens. The rate of change of
+            // the three edge coordinates bounds the narrowest altitude.
+            float rate=max(span.z,max(span.x,span.y));
+            alpha=1.-.52*smoothstep(.77,2.47,rate);
+          }
         #endif
         if(alpha<.15)discard;
+        // A partly resolved spray writes depth before later needles.
+        // Recover a fraction of the hidden needles in its thin edges,
+        // preserving open gaps, solid stems and the close weave.
+        float unresolved=smoothstep(.024,.18,max(span.z,.72*max(span.x,span.y)));
+        #ifdef TRANSPLANT
+          if(vRole>1.5&&vRole<4.5)
+        #endif
+        alpha+=.25*unresolved*(1.-alpha)*(1.-smoothstep(.15,.71,alpha));
       #endif
       #ifdef EVERGREEN
         float tip=1.-smoothstep(.75,1.,y);
@@ -387,8 +405,8 @@ export function applySnowMaterial(material, uniforms, type) {
   const features=type.split(' ').map(k=>'#define '+k+'\n').join('');
   const fragment=features+atmosphere+parameters+(type==='WATER'?creek:'')+surface;
   material.alphaToCoverage=false;
-  if(type==='EVERGREEN'||type==='BOUGH_SNOW'||type==='TRANSPLANT'){
-    // Keep depth writes and opaque ordering. RGB gets fractional needle
+  if(type==='BARK'||type==='EVERGREEN'||type==='BOUGH_SNOW'||type==='TRANSPLANT'){
+    // Keep depth writes and opaque ordering. RGB gets fractional branch
     // coverage, while the history mask in alpha stays static.
     material.blending=THREE.CustomBlending;
     material.blendSrc=THREE.SrcAlphaFactor;
@@ -401,6 +419,6 @@ export function applySnowMaterial(material, uniforms, type) {
     shader.vertexShader=features+vertexShader;
     shader.fragmentShader=fragment;
   };
-  material.customProgramCacheKey=()=> 'winter-woodland-v34-'+type;
+  material.customProgramCacheKey=()=> 'winter-woodland-v37-'+type;
   material.needsUpdate=true;
 }

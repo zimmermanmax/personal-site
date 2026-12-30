@@ -1,3 +1,4 @@
+import { paperCut } from './binding-tools.js';
 import * as THREE from 'three';
 
 const PAPER_BASE='./assets/book-realism-v21/paper/';
@@ -15,21 +16,21 @@ function paperMaterial(){return new THREE.MeshStandardMaterial({...paperMaps(),c
 // Box vertices are still in a unit cube here; dimensions and the stacking axis
 // belong to each book, before its shelf or desk transform is applied.
 export function createShelfPaperMaterial(geometry,items,local=false){
-  const spec=new Float32Array(items.length*4),phase=new Float32Array(items.length*2);
+  const spec=new Float32Array(items.length*4),phase=new Float32Array(items.length*4);
   items.forEach((s,i)=>{const b=Math.min(.0025,s.width*.08),west=!local&&s.wall==='West';
     spec.set(west?[s.depth-.012,s.height-.01,s.width-2*b,1]:[s.width-2*b,s.height-.01,s.depth-.012,0],i*4);
-    const h=hash(s.bookId);phase.set([(h&1023)/1024,((h>>>10)&2047)/2048],i*2);
+    const cut=paperCut(s);phase.set([cut.grain,cut.seed,cut.hollow,cut.marks],i*4);
   });
   geometry.setAttribute('paperSpec',new THREE.InstancedBufferAttribute(spec,4));
-  geometry.setAttribute('paperPhase',new THREE.InstancedBufferAttribute(phase,2));
+  geometry.setAttribute('paperPhase',new THREE.InstancedBufferAttribute(phase,4));
   const material=paperMaterial();
   material.onBeforeCompile=shader=>{
-    shader.vertexShader='attribute vec4 paperSpec; attribute vec2 paperPhase;\n'+shader.vertexShader;
+    shader.vertexShader='attribute vec4 paperSpec; attribute vec4 paperPhase;\n'+shader.vertexShader;
     shader.vertexShader=shader.vertexShader.replace('#include <uv_vertex>',`#include <uv_vertex>
       vec3 paperP=position*paperSpec.xyz;
       float paperStack=paperSpec.w<.5?paperP.x:paperP.z;
       float paperAcross=abs(normal.y)>.5?(paperSpec.w<.5?paperP.z:paperP.x):paperP.y;
-      vec2 paperUV=vec2(paperAcross/.12,paperStack/.064)+paperPhase;
+      vec2 paperUV=vec2(paperAcross/.12,paperStack/.064)+paperPhase.xy;
       #ifdef USE_MAP
         vMapUv=paperUV;
       #endif

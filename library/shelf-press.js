@@ -1,3 +1,4 @@
+const engravedPrints=new Set(["covers","f0","f11","f12","f13","f19","f2","f32","f5","f51","f58","f67","f68","f69","f7","f70","f71","f74","f75","f78","r18","r26","r29","r33","r4","r40","r42","r43","r44","reverse"]);
 const resetSpines=new Set(["s0","s1","s10","s12","s13","s14","s15","s16","s17","s18","s19","s2","s20","s21","s22","s23","s24","s25","s27","s28","s29","s3","s30","s31","s32","s33","s34","s35","s36","s37","s38","s39","s4","s5","s6","s7","s8","s9","spines"]);
 // The catalogue stays untouched. Measured poses and the set-back of every piece
 // come from the held library scene. Paint is indexed by ID, never by title.
@@ -19,7 +20,7 @@ const white=new THREE.Color(1,1,1);
 const updatedPress=new Set(["covers","f1","f12","f13","f16","f20","f22","f26","f27","f3","f30","f32","f33","f35","f36","f37","f39","f40","f41","f43","f44","f46","f48","f49","f51","f54","f55","f56","f57","f58","f59","f6","f60","f61","f62","f63","f65","f71","f74","f77","f9","r0","r1","r11","r13","r16","r19","r2","r20","r21","r23","r24","r25","r29","r3","r30","r31","r32","r34","r36","r42","r6","r9","reverse"]);
 const correctedJackets=new Set(["covers","f11","f24","f26","f36","f37","f4","f40","f41","f45","f49","f5","f50","f52","f56","f6","f63","f73","r1","r10","r16","r19","r22","r27","r29","r35","r6","r7","reverse"]);
 const correctedSpines=new Set(["s0","s11","s12","s14","s16","s17","s18","s19","s2","s20","s21","s22","s23","s24","s25","s26","s27","s28","s29","s3","s30","s35","s36","s37","s38","s39","s4","s5","s6","s7","s8","spines"]);
-export const printVersion=name=>correctedJackets.has(name)?35:updatedPress.has(name)?34:33;
+export const printVersion=name=>engravedPrints.has(name)?37:correctedJackets.has(name)?35:updatedPress.has(name)?34:33;
 function pressURL(name){
   if(name==='reverse'||/^r[0-9]+$/.test(name))return './assets/reverses-v33/'+name+'.webp?v='+printVersion(name);
   if(name==='covers'||/^f[0-9]+$/.test(name))return './assets/bindings-v33/'+name+'.webp?v='+printVersion(name);
@@ -282,14 +283,32 @@ export function signatures(material,held=false){
   const base=material.onBeforeCompile;
   material.onBeforeCompile=(shader,renderer)=>{
     if(!held)base.call(material,shader,renderer);
-    shader.vertexShader='varying vec4 vLeaf;\n'+shader.vertexShader;
-    if(held)shader.vertexShader='attribute vec4 paperDetail;\n'+shader.vertexShader;
-    const insert=held?'vLeaf=paperDetail;':`
-      vec2 trim=paperSpec.w<.5?paperSpec.xz:paperSpec.zx;
+    const pass='varying vec4 vLeaf; varying vec2 vCut;\n';
+    shader.vertexShader=pass+shader.vertexShader;
+    if(held)shader.vertexShader='attribute vec4 paperDetail; attribute vec2 paperGrain;\n'+shader.vertexShader;
+    if(!held)shader.vertexShader=shader.vertexShader.replace('#include <beginnormal_vertex>',`#include <beginnormal_vertex>
+      // The shelf retains its original primitive count. The local derivative
+      // adjusts the normal before the non-uniform book dimensions are applied.
+      float bookQ=2.*position.x,bookQ2=bookQ*bookQ,bookQ4=bookQ2*bookQ2;
+      float edge8=bookQ4*bookQ4;
+      float trimLean=(paperPhase.x-.5)*.000104;
+      float trimSkew=(paperPhase.y-.5)*.000071;
+      float trimLift=.000069+.000016*paperPhase.y;
+      float edgeSign=sign(position.y);
+      float slopeY=(edgeSign*(trimLean-.00080*bookQ4*bookQ2*bookQ)+trimSkew)*2.;
+      float slopeZ=(2.*bookQ*paperPhase.z-.000976*bookQ4*bookQ2*bookQ+trimLean+uv.x*.000080-.000040)*2.;
+      objectNormal.x-=objectNormal.y*slopeY/paperSpec.y+objectNormal.z*slopeZ/paperSpec.z;`);
+    const insert=held?'vLeaf=paperDetail; vCut=paperGrain;':`
+      float trimY=edgeSign*(.83*trimLift-.000100*edge8+trimLean*bookQ)+trimSkew*bookQ;
+      float trimZ=-(1.-bookQ2)*paperPhase.z+trimLift-.000122*edge8+bookQ*(trimLean+(uv.x-.5)*.000080);
+      transformed.y+=trimY/paperSpec.y;
+      transformed.z+=(position.z>0.?trimZ:-.00112)/paperSpec.z;
+      vec2 trim=paperSpec.xz;
       float gatherings=max(1.,floor(.5+trim.x/(.00213+paperPhase.y*.00132)));
-      float leafStack=paperSpec.w<.5?position.x:position.z;
+      float leafStack=position.x;
       vLeaf=vec4(paperPhase.y,leafStack,gatherings,uv.x);
-      vec2 pathUV=vec2(dot(uv,vec2(paperSpec.y,trim.y))/.12,leafStack*trim.x/.064)+paperPhase;
+      vCut=paperPhase.xw;
+      vec2 pathUV=vec2(dot(uv,vec2(paperSpec.y,trim.y))/.12,leafStack*trim.x/.064)+paperPhase.xy;
       pathUV.x+=fract(trim.y*5.178);
       #ifdef USE_MAP
         vMapUv=pathUV;
@@ -301,22 +320,48 @@ export function signatures(material,held=false){
         vRoughnessMapUv=pathUV;
       #endif`;
     shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n'+insert);
-    shader.fragmentShader='varying vec4 vLeaf;\n'+shader.fragmentShader;
+    shader.fragmentShader=pass+shader.fragmentShader;
     shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`#include <map_fragment>
-      float foldTravel=(vLeaf.y+.5)*vLeaf.z;
+      // Paper frequencies are evaluated in their original sheet space.
+      // Fade a signal before the pixel footprint reaches half a period.
+      float leafX=vLeaf.y+.5;
+      float foldTravel=leafX*vLeaf.z;
       float footprint=fwidth(foldTravel);
-      float foldStrength=1.-smoothstep(.19,.81,footprint);
+      float foldStrength=1.-smoothstep(.125,.5,footprint);
       float halfStep=min(.22,.5*footprint);
-      float gathering=abs(fract(foldTravel+.5)-.5);
-      float crease=(1.-smoothstep(.008,.139+halfStep,gathering))*foldStrength*.14/(.14+halfStep);
+      float pathOffset=6.283185*vLeaf.x;
+      #ifdef USE_MAP
+        pathOffset+=vMapUv.x*.97;
+      #endif
+      float driftCut=sin(3.097*foldTravel+pathOffset);
+      float gathering=abs(fract(foldTravel+.075*driftCut+.5)-.5);
+      float crease=(1.-smoothstep(.008,.092+halfStep,gathering))*foldStrength*.14/(.14+halfStep);
       float swell=cos(6.283185*foldTravel)*foldStrength;
+      float leafTravel=leafX*vCut.y+.185*sin(4.71239*foldTravel+vCut.x*6.283185);
+      float fibres=1.-smoothstep(.11,.48,fwidth(leafTravel));
+      float fineCut=cos(6.283185*leafTravel)*fibres;
+      float layers=.228218*leafTravel+.21327*sin(1.74*foldTravel+pathOffset)+.42813*driftCut;
+      float edgeClarity=1.-smoothstep(.095,.43,max(fwidth(leafTravel)*.228218,fwidth(layers)));
+      float leafLight=.5+.5*cos(6.283185*layers);
+      float bundles=(leafLight*leafLight-.375)*edgeClarity;
+      float fibreVariation=clamp((diffuseColor.g-.730)*4.,-.39,.39);
       float contact=smoothstep(.39,.50,abs(vLeaf.y));
       float topDust=smoothstep(.9968,1.,vLeaf.w)*(.35+.65*vLeaf.x);
-      diffuseColor.rgb*=mix(vec3(1.02,1.,.974),vec3(.945,.859,.73),vLeaf.x);
-      diffuseColor.rgb*=1.-vec3(.025,.044,.071)*topDust;
-      diffuseColor.rgb*=1.-.172*crease-.028*swell-.26*contact; `);
+      float faded=clamp(.72*vLeaf.x+.28*vCut.x,0.,1.);
+      float leafBody=sin(2.31*foldTravel+5.*vCut.x)*(1.-smoothstep(.27,1.,footprint));
+      diffuseColor.rgb*=mix(vec3(1.012,1.,.981),vec3(.926,.814,.675),faded);
+      diffuseColor.rgb*=1.-vec3(.038,.067,.102)*topDust;
+      diffuseColor.rgb*=1.-.124*crease-.021*swell-.26*contact-.088*fineCut+.018*leafBody;
+      diffuseColor.rgb*=1.-.178*bundles*(1.+.80*fibreVariation)+.26*fibreVariation*foldStrength;`);
+    shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
+      #ifdef USE_NORMALMAP_TANGENTSPACE
+        // The paper texture's second tangent follows the thickness axis.
+        float foldSlope=sin(6.283185*foldTravel)*foldStrength*${held?'.018':'.118'};
+        float cutSlope=.063*sin(6.283185*leafTravel)*fibres+.038*sin(6.283185*layers)*edgeClarity;
+        normal=normalize(normal-tbn[1]*(foldSlope+cutSlope));
+      #endif`);
   };
-  material.customProgramCacheKey=()=>held?'gatherings-held-33':'gatherings-shelf-33';
+  material.customProgramCacheKey=()=>held?'gatherings-held-37':'gatherings-shelf-37';
   return material;
 }
 

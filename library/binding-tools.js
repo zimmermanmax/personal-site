@@ -436,52 +436,72 @@ export function nativeFold(s){
   g.setIndex(faces);g.computeVertexNormals();return g;
 }
 
-// A continuous paper block across the tail, fore-edge and head. The two
-// coordinates of the shared mesh count the height traversed and the length
-// traversed on the two ends. This avoids a jump in grain at each curved cut.
-export function cutLeaves(s=null){
-  const fine=!!s,w=fine?s.width-2*Math.min(.0025,s.width*.08):.05;
-  const h=fine?s.height-.01:.25,d=fine?s.depth-.012:.16;
-  // Same phase as the shelf paper in book-finish. The gathering count also
-  // feeds the crease shader, so a shadow lands in its own physical valley.
+// All copies use the same local paper axes. u spans the thickness, v the height
+// and z runs from the spine to the fore-edge. All physical distances are metres.
+export function paperCut(s){
+  const w=s.width-2*Math.min(.0025,s.width*.08),h=s.height-.01,d=s.depth-.012;
   let key=0;
-  if(fine)for(const c of String(s.bookId))key=(Math.imul(key,31)+c.charCodeAt(0))>>>0;
-  const phase=(key&1023)/1024+(d*5.178)%1,seed=((key>>>10)&2047)/2048;
+  for(const c of String(s.bookId))key=(Math.imul(key,31)+c.charCodeAt(0))>>>0;
+  const grain=(key&1023)/1024,seed=((key>>>10)&2047)/2048,phase=grain+(d*5.178)%1;
   const sections=Math.max(1,Math.round(w/(.00213+seed*.00132)));
-  const xSteps=fine?sections*6:4;
-  const rim=fine?[[0,0],[0,.994],[.00047,.997],[.0016,.9992],[.0033,1],
+  const hollow=.00061+.00044*seed+.00032*(s.print?.finish>=2);
+  // The recorded pagination may describe another printing. Retain the
+  // measured width and let pagination adjust the average pitch by at most 12%.
+  const guess=w/(.000103+.000043*grain);
+  const sheets=(s.book?.pages||0)/2;
+  const cue=sheets>0?Math.max(.88,Math.min(1.12,Math.sqrt(sheets/guess))):1;
+  const marks=Math.round(guess*cue);
+  return {w,h,d,grain,seed,phase,sections,hollow,marks};
+}
+export function leafRelief(p,x,v){
+  const q=2*x,q2=q*q,e=q2*q2*q2*q2,f=(x+.5)*p.sections;
+  const wave=Math.sin(Math.PI*f)**2;
+  const point=.000019*Math.sin(f*3.91+p.grain*6.28)+.000013*Math.sin(f*7.54+p.seed*8);
+  const angle=(p.grain-.5)*.000104,skew=(p.seed-.5)*.000071;
+  const cut=wave*(.000138+.000032*p.seed)+point;
+  const end=.83*cut-.00010*e+angle*q;
+  const twist=skew*q;
+  const ahead=-(1-q2)*p.hollow+cut-.000122*e+
+    q*(angle+(v-.5)*.000080)+.000033*Math.sin(6.283185*v+f*.27+p.grain*6.28);
+  return [end,twist,ahead];
+}
+export function cutLeaves(s=null){
+  const p=s?paperCut(s):null;
+  const steps=s?p.sections*6:4;
+  // Keep the same two meshes and index budgets. The five shelf stations
+  // follow the broad bend in the vertex shader. Each gathering resolves
+  // into six physical intervals in the inspection camera.
+  const rim=s?[[0,0],[0,.994],[.00047,.997],[.0016,.9992],[.0033,1],
     [.28,1],[.54,1],[.78,1],[.9967,1],[.9984,.9992],[.99953,.997],[1,.994],[1,0]]:
     [[0,0],[0,.995],[.0034,1],[.9966,1],[1,.995],[1,0]];
-  const positions=[],faces=[],coord=[],details=[];
-  const hollow=fine?.00061+.00044*seed+.00032*(s.print?.finish>=2):.00109;
-  for(let j=0;j<=xSteps;j++){
-    const u=j/xSteps,x=u-.5;
-    const fold=fine?Math.sin(j*Math.PI/6)**2:0;
-    const wander=fine?.000134*Math.sin(.173*j+phase*5)+.000056*Math.sin(.57*j+seed*9):0;
-    const edge=fine?.00024*Math.exp(-Math.min(j,xSteps-j)/1.4):0;
-    const end=(fold*.000106-edge)/h;
-    const fore=(-hollow*(1-4*x*x)+fold*.000152+wander-edge)/d;
+  const positions=[],faces=[],coord=[],details=[],grain=[];
+  for(let j=0;j<=steps;j++){
+    const x=j/steps-.5;
     for(const [i,[v,z]]of rim.entries()){
-      const k=positions.length/3,l=rim.length;
-      const drift=fine?.000084*Math.sin(6.28*v+phase*7+j*.047)/d:0;
-      // Slip under the spine lining and leave a slight asymmetric swell on
-      // the exposed ends. The shared shelf geometry keeps its original cost.
-      const recess=z>.5?fore+drift:-.0108;
-      positions.push(x,v-.5+(v<.5?-end:end)+.56*wander/h,z-.5+recess);
-      const around=v<.5?z:2-z;
-      if(fine){
-        coord.push((v*h+around*d)/.12+phase,x*w/.064+seed);
-        details.push(seed,x,sections,v);
-      }else coord.push(v,around);
+      const k=positions.length/3,l=rim.length,around=v<.5?z:2-z;
+      if(s){
+        const [end,twist,fore]=leafRelief(p,x,v);
+        // A constant, hidden 120 micrometre lap under the measured spine.
+        positions.push(x*p.w,(v-.5)*p.h+(v<.5?-end:end)+twist,
+                       (z-.5)*p.d+(z>.5?fore:-.00112));
+        coord.push((v*p.h+around*p.d)/.12+p.phase,x*p.w/.064+p.seed);
+        details.push(p.seed,x,p.sections,v);grain.push(p.grain,p.marks);
+      }else{
+        positions.push(x,v-.5,z-.5);
+        coord.push(v,around);
+      }
       if(i&&j)faces.push(k-l-1,k-1,k,k-l-1,k,k-l);
     }
   }
   const g=new THREE.BufferGeometry();
   g.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
   g.setAttribute('uv',new THREE.Float32BufferAttribute(coord,2));
-  if(fine)g.setAttribute('paperDetail',new THREE.Float32BufferAttribute(details,4));
+  if(s){
+    g.setAttribute('paperDetail',new THREE.Float32BufferAttribute(details,4));
+    g.setAttribute('paperGrain',new THREE.Float32BufferAttribute(grain,2));
+  }
   g.setIndex(faces);g.computeVertexNormals();
-  if(fine){g.scale(w,h,d);g.rotateY(Math.PI/2);}
+  if(s)g.rotateY(Math.PI/2);
   return g;
 }
 

@@ -170,6 +170,8 @@ function illuminate(exterior,data,uniforms){
       }
       g.computeBoundingSphere();
     }
+    // Thin twigs resolve over the sky and ground, before pine sprays.
+    if(types[i]==='BARK')node.renderOrder=900.25;
     applySnowMaterial(node.material,uniforms,types[i]);
     offset+=n;
   }
