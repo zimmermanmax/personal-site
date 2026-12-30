@@ -1486,8 +1486,9 @@ export function createOptics(renderer){
  const lean=matchMedia('(pointer: coarse), (max-width: 760px)').matches||low;
  // Keep the same two full output-resolution history surfaces while
  // shading at the selected walk resolution. A previous subpixel
- // sample can now land between this frame's source texels. A fresh camera cut, changed scene, or
- // switch of scale invalidates history before the next read.
+ // sample can now land between this frame's source texels. Keep the
+ // projection and jitter with that full-size sample. Switching the
+ // shading resolution alone leaves its address and depth unchanged.
  const motion=lean?null:[0,1].map(()=>new THREE.WebGLRenderTarget(1,1,{
    type:THREE.HalfFloatType,depthBuffer:false,minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter}));
  // Build on first draw, after asynchronous resources have arrived.
@@ -1495,7 +1496,8 @@ export function createOptics(renderer){
  // Two reduced budgets for sustained load. Never shift between them
  // during one walk, even when a window camera needs to refresh.
  let walkScale=lean?.86:.815;
- const stop={image:null,shift:new THREE.Vector2(),weight:0};
+ const stop={image:null,shift:new THREE.Vector2(),weight:0,
+  live:false,next:0,jitter:new THREE.Vector2(),clip:new THREE.Matrix4()};
  let following=false,walkPace=20,recent=0;
  let travelling,slow=false,first=0,previous,pace=18,settle=0;
  let held,ladder,samples=0,tier=2,weight=1,quality=0,scale=1,lastDusk=0;
@@ -1533,7 +1535,7 @@ export function createOptics(renderer){
   if(reset||light>.008){stop.image=null;stop.weight=0;}
   const next=slow&&moving?walkScale:1;
   const restart=reset||next!==scale;
-  weight=restart?0:Math.max(0,1.-light*12);
+  weight=reset?0:Math.max(0,1.-light*12);
   scale=next;
   quality=low?0:lean?1:moving?Math.max(1,tier-1):tier;
   const draw=scale===1?(sharp??=pipeline(renderer,1,!lean,!low,motion,stop)):(travelling??=pipeline(renderer,walkScale,false,!low,motion,stop));
@@ -1571,7 +1573,7 @@ function pipeline(renderer,scale,refine,traceable,motion,stop){
    reflectionMap:traceable?sheen.texture:null};
  const finish=!motion&&pass((traceable?'#define TRACING\n':'')+develop,expose,true);
  const record=refine&&pass('#define TRACING\n#define STORED\n'+develop,expose);
- const previousClip=new THREE.Matrix4(),reproject=new THREE.Matrix4(),history=new THREE.Vector3();
+ const previousClip=stop.clip,reproject=new THREE.Matrix4(),history=new THREE.Vector3();
  const follow=motion&&pass('#define TRACING\n#define MOVING\n'+develop,{...expose,previousMap:null,crystal61:new THREE.Vector3(),reproject,history,exposureShift:pair(),previousJitter:pair()});
  const show=motion&&pass(present,{image:null,px,jitterUV:pair(),crisp:scale<1?.105:0},true);
  const plates=refine?offsets.map(()=>buffer({type:THREE.UnsignedByteType,minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter})):[];
@@ -1604,7 +1606,7 @@ function pipeline(renderer,scale,refine,traceable,motion,stop){
   renderer.getDrawingBufferSize(size);
   const w=Math.max(1,Math.round(size.x*scale)),h=Math.max(1,Math.round(size.y*scale));
   if(w===color.width&&h===color.height&&px.x!==0)return;
-  if(stop.width!==size.x||stop.height!==size.y)stop.image=null;
+  if(stop.width!==size.x||stop.height!==size.y){stop.image=null;stop.live=false;}
   n=k=0;valid=false;
   for(const plate of plates)plate.setSize(w,h);
   color.setSize(w,h);shade.setSize(Math.ceil(w/2),Math.ceil(h/2));
@@ -1629,6 +1631,9 @@ function pipeline(renderer,scale,refine,traceable,motion,stop){
   }
   shift.set(p[8],p[9]);surface.quality.set(still?k:motion?-1:0,detail);
   if(motion&&!still){
+   // A still frame ends the sequence, even if the next walk happens
+   // to use the same buffer. The output pair always ping-pongs.
+   front=stop.next;valid=stop.live&&weight>0.;
    for(const f of motion)if(f.width!==size.x||f.height!==size.y){
     f.setSize(size.x,size.y);valid=false;
    }
@@ -1642,9 +1647,9 @@ function pipeline(renderer,scale,refine,traceable,motion,stop){
    history.y=Math.max(Math.abs(projected[12]),Math.abs(projected[13]),Math.abs(projected[15]))<1e-7?1:0;
    // Match the linear albedo used by the snowfall material.
    follow.uniforms.crystal61.value.set(1.14-.911*dusk61,1.28-.933*dusk61,1.46-.922*dusk61);
-   follow.uniforms.previousJitter.value.copy(follow.uniforms.exposureShift.value);
+   follow.uniforms.previousJitter.value.copy(stop.jitter);
    follow.uniforms.exposureShift.value.set(.5*(p[8]-x),.5*(p[9]-y));
-  }else valid=false;
+  }else stop.live=valid=false;
   const previousLens53=winterLens53.value;
   winterLens53.value=motion&&!still?1:0;
   try{renderer.render(scene,camera);}
@@ -1667,7 +1672,8 @@ function pipeline(renderer,scale,refine,traceable,motion,stop){
    follow(motion[front]);show.uniforms.image.value=motion[front].texture;show(null);
    stop.image=motion[front].texture;stop.shift.copy(show.uniforms.jitterUV.value);
    stop.weight=valid?weight:0;stop.width=size.x;stop.height=size.y;
-   valid=true;front=1-front;phase=(phase+1)%4;
+   stop.jitter.copy(follow.uniforms.exposureShift.value);
+   stop.live=true;stop.next=1-front;phase=(phase+1)%4;
   }else finish(null);
   return n;
  };

@@ -276,6 +276,12 @@ const surface=/* glsl */`
           // Keep the opaque interior and the smallest visible filaments.
           alpha=max(.47,inversesqrt(1.+3.5721*max(0.,turn*turn-.0025)));
           n=bump;
+          #ifdef RESOLVE_STEM_DEPTH
+          // A partially covered twig must blend its colour and write
+          // the same geometric depth in fragment order. Earlier hidden
+          // surfaces contribute through its uncovered area.
+          gl_FragDepth=gl_FragCoord.z;
+          #endif
         #endif
         float rim=smoothstep(.29,.77,normalize(vNorm).y+.39*(moisture-.5));
         snow=rim*smoothstep(.26,.65,.4*fleck+.6*moisture);
@@ -452,6 +458,23 @@ export function applySnowMaterial(material, uniforms, type) {
     material.blendDst=THREE.OneMinusSrcAlphaFactor;
     material.blendSrcAlpha=THREE.ZeroFactor;
     material.blendDstAlpha=THREE.OneFactor;
+  }
+  if(type==='BARK'){
+    // Three keys its programs before onBeforeCompile. Choose the
+    // define here so a warm-up or another render target cannot
+    // leave the single-sample lens using a cached fallback shader.
+    const before=material.onBeforeRender;
+    material.onBeforeRender=function(renderer){
+      before.apply(this,arguments);
+      const target=renderer.getRenderTarget();
+      const sensor=target?.samples===0&&target.depthTexture?.type===THREE.UnsignedIntType
+        &&target.texture?.type===THREE.HalfFloatType&&renderer.extensions.has('EXT_color_buffer_float');
+      if(!!this.defines?.RESOLVE_STEM_DEPTH===sensor)return;
+      this.defines={...this.defines};
+      if(sensor)this.defines.RESOLVE_STEM_DEPTH=1;
+      else delete this.defines.RESOLVE_STEM_DEPTH;
+      this.needsUpdate=true;
+    };
   }
   material.onBeforeCompile=shader=>{
     Object.assign(shader.uniforms,uniforms);

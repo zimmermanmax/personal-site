@@ -34,8 +34,40 @@ function mountStock57(rgba,stock){
  if(p!==stock.length)throw Error('Bad stock registration');
 }
 
+// Two single-channel profiles, sampled from the material nodes in the master.
+// Levels 64–72 are clear of the upholstery, celadon and wood fields.
+async function latheStock62(){
+ try{
+  const file=await fetch('./assets/room29/lathe62.bin');
+  if(!file.ok)return null;
+  const a=new Uint8Array(await file.arrayBuffer());
+  const z=a[0]===31&&a[1]===139;
+  const b=z?new Uint8Array(await new Response(new Blob([a]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()):a;
+  if(b.byteLength===83406)return b;
+ }catch{}
+ return null;
+}
+function mountLathe62(rgba,profile){
+ if(!profile)return;
+ let source=0;
+ for(let k=0;k<2;k++){
+  let z=64;
+  for(let level=0;level<=4;level++){
+   const slices=Math.max(1,4>>level);
+   const w=((k?320:512)>>level)/slices+2,h=(k?64:80)>>level;
+   for(let i=0;i<slices;i++,z++){
+    for(let row=0;row<h;row++){
+     let dst=4*((z*198+row+96*k)*184)+3;
+     for(let x=0;x<w;x++,dst+=4)rgba[dst]=profile[source++];
+    }
+   }
+  }
+ }
+}
+
 export async function indirect(){
  const stock57=surfaceStock57();
+ const metal62=latheStock62();
  try{
   const r=await fetch('./assets/light48/fill162.bin');
   if(!r.ok)throw Error('No indirect light grid');
@@ -46,6 +78,7 @@ export async function indirect(){
   const rgba=new Uint8Array(184*198*86*4);
   for(let i=0,j=0;i<rgba.length;i+=4){rgba[i]=rgb[j++];rgba[i+1]=rgb[j++];rgba[i+2]=rgb[j++];rgba[i+3]=255;}
   mountStock57(rgba,await stock57);
+  mountLathe62(rgba,await metal62);
   const map=new THREE.Data3DTexture(rgba,184,198,86);
   map.minFilter=map.magFilter=THREE.LinearFilter;map.generateMipmaps=false;map.needsUpdate=true;
   return map;

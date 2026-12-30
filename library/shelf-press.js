@@ -479,6 +479,46 @@ export function signatures(material,held=false){
           float shade61=dot(wall61,mix(bias61,vec2(.5),.67*bindingHour));
           float hollow61=wall61.x*wall61.y;
           pass61*=1.055-.214*shade61-.235*hollow61;
+          // A low overhang screens much of the broad sky. Reflected fill
+          // persists between adjacent pale edges when there is room above.
+          float loft62=smoothstep(2.35,2.88,base61);
+          float clear62=smoothstep(.028,.134,room61);
+          float grazing62=smoothstep(-.077,.111,room61-.58*inset61);
+          float close62=1.-smoothstep(.021,.082,room61);
+          float snowSky62=.332*clear62-.158-.287*close62+.38*.39*(grazing62-.5);
+          snowSky62+=.50*((.0475*(wall61.x+wall61.y)+.2*hollow61)*clear62-.03);
+          // The gallery shades the sports end. Across the chimney the
+          // opening faces the long window. A deeper cornice caps the
+          // upper southern case with the reading light above it.
+          float high62=smoothstep(3.48,3.92,base61);
+          float envelope62=0.;
+          float reach62=1.-.42*loft62;
+          if(west61){
+            float window62=smoothstep(4.8,5.8,-at61.z);
+            float ledge62=.13*smoothstep(.85,1.13,base61)*(1.-smoothstep(1.,2.9,-at61.z));
+            float day62=mix(-.286+.082*bindingHour-ledge62,.073+.038*bindingHour,window62);
+            float upper62=mix(.02,-.036,window62)-.18*high62;
+            envelope62=mix(day62,upper62,loft62);
+            reach62+=(1.-loft62)*mix(-.28,.22,window62);
+          }else{
+            float deep62=.058+.30*bindingHour+.238*smoothstep(3.75,4.17,base61);
+            envelope62=mix(.279-.108*bindingHour,tall61?-deep62:-.125*bindingHour-.072*high62,loft62);
+          }
+          // On lower west shelves the bright side opening reaches the
+          // front of each block. Both the lip and a book standing proud
+          // of its neighbours shorten that strip of direct illumination.
+          float local62=0.;
+          if(west61&&base61<2.12){
+            float falloff62=smoothstep(.052,.152,inset61);
+            float cover62=smoothstep(.045,.56,.5*(wall61.x+wall61.y));
+            float highWest62=smoothstep(.821,1.36,base61);
+            float support62=(1.-smoothstep(1.46,2.12,base61))*(1.-smoothstep(4.8,5.8,-at61.z));
+            float openWest62=(1.-falloff62)*(1.-.69*highWest62);
+            float backWest62=falloff62*(.5+.5*highWest62);
+            float wing62=highWest62*(.38-cover62);
+            local62=support62*(.476*openWest62-.156*backWest62+.324*wing62)*(1.-.76*bindingHour);
+          }
+          pass61*=clamp(clamp(1.+.91*envelope62+.80*reach62*snowSky62,.29,1.79)+local62,.215,1.79);
           diffuseColor.rgb*=mix(vec3(1.),vec3(1.016,1.,.977)*pass61,head61);
         }else{
           // Seven horizontal desk books. Their heads face away from the
@@ -491,7 +531,7 @@ export function signatures(material,held=false){
         }
       }`);
   };
-  material.customProgramCacheKey=()=>held?'gatherings-held-61-gather':'gatherings-shelf-61-gather';
+  material.customProgramCacheKey=()=>held?'gatherings-held-61-gather':'gatherings-shelf-62-bounce';
   return material;
 }
 

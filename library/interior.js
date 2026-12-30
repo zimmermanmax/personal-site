@@ -578,6 +578,32 @@ ${surveyCode}
 float solid57(vec3 q){
  return textureLod(indirectMap,q/vec3(184.,198.,86.),0.).a;
 }
+// A cylindrical chart follows each physical stair, expanded by radius
+// as well as height. Adjacent texels guard the cut across each turn.
+float tread62(vec2 chart,vec2 size,float level,float row){
+ vec2 xy=chart*size*exp2(-level);
+ float strips=max(1.,4.*exp2(-level));
+ float stretch=size.x*exp2(-level)/strips;
+ float ix=min(strips-1.,floor(xy.x/stretch));
+ float sheet=72.-2.*strips+max(0.,level-2.)+ix;
+ return solid57(vec3(1.+xy.x-ix*stretch,
+     row+clamp(xy.y,.5,size.y*exp2(-level)-.5),sheet+.5));
+}
+float lathe62(vec3 local,float radius,vec3 du,vec3 dv,bool stone){
+ float span=stone?.09:.145;
+ vec2 size=stone?vec2(512.,80.):vec2(320.,64.);
+ vec2 chart=vec2(fract(atan(-local.z,local.x)*.1591549431),
+      (local.y+(stone?.181:.089)-radius)/span);
+ // Analytic footprint through the angle seam, including foreshortening.
+ vec2 axis=local.xz/radius;
+ vec2 tangent=vec2(axis.y,-axis.x)*(.1591549431*size.x/radius);
+ vec2 dA=vec2(dot(du.xz,tangent),dot(dv.xz,tangent));
+ vec2 dB=(vec2(du.y,dv.y)-vec2(dot(du.xz,axis),dot(dv.xz,axis)))*(size.y/span);
+ vec2 rate=dA*dA+dB*dB;
+ float level=clamp(.5*log2(max(1.,.613*max(rate.x,rate.y))),0.,4.);
+ float j=floor(level),band=stone?0.:96.;
+ return mix(tread62(chart,size,j,band),tread62(chart,size,min(4.,j+1.),band),level-j);
+}
 vec2 sawn57(vec2 uv, float level){
  // Independent scales across the grain. Each edge has its neighbour's
  // guard texel for bilinear interpolation between consecutive strips.
@@ -1173,6 +1199,13 @@ void main(){
    col*=mix(1.,bloom57,inside57?.268:.604);
    r=clamp(r+.021*(1.-bloom57),.308,.652);
   }
+ }
+ // Match the base pigment of the engraved journal strips to the
+ // surrounding paper. The rule itself is integrated once per pixel.
+ if(k==0&&abs(vStyle.r-.65098)<.0017&&abs(p.x-4.081)<.149&&
+    abs(p.z+3.761)<.096&&p.y>.782&&p.y<.7935){
+  col=vec3(.82779,.75111,.58478);
+  r=.74902;
  }
  // Local finishes on the small furnishings, in the same metres as the
  // contact maps. Keep the casework, floors and wall materials untouched.
@@ -2283,6 +2316,86 @@ void main(){
     }
    }
    rgb+=reflected59;
+   // The brass finial reflects the lamp below, and much darker
+   // timber above. The three bronze rods and the heavier harp have
+   // different projected widths and oxide content.
+   if(z49>.408&&z49<.622&&rho49<.107){
+    float crown62=reflect(-V,receivingNormal).y;
+    float undershot62=smoothstep(.22,.91,-crown62);
+    float ceiling62=smoothstep(-.117,.534,crown62);
+    float wireSpan62=min(length(dx56),length(dy56));
+    float veiled62=smoothstep(.00115,.0048,wireSpan62);
+    if(z49>.58604&&rho49<.0112&&aged59<.32){
+     float occluded62=(study49?.24:mix(.521,.799,dusk))*ceiling62;
+     rgb*=1.-occluded62;
+     float lamp62=study49?.024:1.081;
+     rgb+=vec3(1.,.383,.080)*lamp62*undershot62*(1.-.44*veiled62);
+    }else if(z49<.5901){
+     float bronze62=aged59*smoothstep(.577,.581,z49);
+     float rod62=1.-bronze62;
+     vec3 flax62=vec3(1.,.463,.152);
+     if(!study49){
+      float canopy62=smoothstep(.018,.17,receivingNormal.y);
+      float dark62=(.371+.371*bronze62)*ceiling62*dusk;
+      float white62=undershot62*(.182+.523*dusk*rod62);
+      float back62=bronze62*(.166+.161*ceiling62);
+      back62+=rod62*(.126+.203*ceiling62)*canopy62;
+      float ground62=mix(back62,.102*rod62,dusk);
+      rgb*=1.-dark62;
+      rgb+=flax62*(white62+ground62)*(.85+.15*veiled62);
+     }else{
+      rgb+=flax62*(.046+.071*ceiling62)*veiled62*bronze62;
+     }
+    }
+   }
+   // The bell under each fluted shaft is oil-darkened brass, with
+   // distinctly brighter beads. Redistribute the broad fill into the
+   // reflected solid angle of the actual emitter over that particular foot.
+   if(z49>.001&&z49<.066&&rho49>.008&&rho49<.091){
+    float bell62=smoothstep(.006,.016,z49)*(1.-smoothstep(.037,.051,z49));
+    bell62*=smoothstep(.14,.76,receivingNormal.y);
+    float pressure62=0.;
+    if(aged59>.0001){
+     float coat62=lathe62(point49,rho49,dx56,dy56,false);
+     if(coat62<.99)pressure62=(coat62-.504)*smoothstep(.001,.016,z49);
+    }
+    vec3 surface62=normalize(mix(receivingNormal,N,.42));
+    vec3 gloss62=reflect(-V,surface62);
+    vec3 light62=normalize(study49?deskL:readingL);
+    float sight62=clamp(dot(gloss62,light62),-1.,1.);
+    float rim62=smoothstep(-.21,.54,dot(surface62,light62));
+    vec3 film62=rgb;
+    if(study49){
+     // The writing light has the broad 340 mm downward source. The
+     // old diffuse return remains under the rim and on the curled edge.
+     float spill62=mix(.503,.292,dusk);
+     film62*=1.-vec3(spill62,spill62+.043,spill62+.12)*aged59*bell62;
+     float kick62=.067*smoothstep(.327,.911,sight62)*(1.-.38*smoothstep(.857,.99,sight62));
+     film62+=vec3(1.,.271,.042)*kick62*bell62*aged59*rim62;
+    }else{
+     // Reading lamp. The lower 194 by 163 mm card is aimed 45 mm
+     // off axis. Work in slope space to keep the horizon continuous.
+     vec3 card62=vec3(.12472,.99219,0.);
+     vec3 delta62=vec3(0.,.358,0.)-point49;
+     float run62=dot(delta62,card62);
+     float up62=max(.004,dot(gloss62,card62));
+     vec3 spot62=gloss62*run62-up62*delta62;
+     vec2 uv62=vec2(dot(spot62.xy,vec2(card62.y,-card62.x)),spot62.z);
+     float blur62=.0015+.315*run62;
+     vec2 plane62=smoothstep(vec2(-blur62),vec2(blur62),vec2(.097,.0815)*up62-abs(uv62));
+     float soft62=plane62.x*plane62.y*smoothstep(.04,.36,gloss62.y);
+     float width62=.112-.055*pressure62;
+     float cone62=width62/(width62+1.-sight62);
+     float peak62=.796*cone62*cone62+.082*soft62;
+     film62*=1.-vec3(.455,.512,.618)*aged59*bell62;
+     film62+=vec3(1.,.279,.043)*peak62*(.18+.82*aged59)*bell62*rim62;
+    }
+    float patina62=clamp(pressure62*(3.18+1.32*max(0.,sight62)),-.46,.52);
+    film62*=1.+patina62*aged59;
+    float glancing62=smoothstep(.12,.44,abs(V.y));
+    float resolved62=1.-smoothstep(.0038,.0088,min(length(dx56),length(dy56)));
+    rgb=mix(rgb,film62,resolved62*(.26+.74*glancing62));
+   }
 
   }else if(k==3&&study49&&z49<-.001&&z49>-.0622&&rho49<.120){
    // Green serpentine with long calcite inclusions. Reflect the two
@@ -2294,9 +2407,31 @@ void main(){
    float hair49=(1.-smoothstep(.009,.060,abs(trace49-.435)))*detail49;
    float travel49=min(min(abs(z49+.056),abs(z49+.046)),abs(z49+.028));
    float bright49=1.-smoothstep(.0008,.0054+min(.006,.38*deskFootprint.y),travel49);
+   vec3 stoneBase62=rgb;
    vec3 stone49=rgb*(1.+.97*bed49+.31*(trace49-.5));
    vec3 slip49=vec3(.027,.013,.002)*bright49*(.68+.32*max(0.,rayToCourt.y));
    rgb=stone49+vec3(.067,.055,.030)*hair49+slip49+vec3(.008,.002,.0001)*dusk;
+   // Local coordinates of the 96-sided stepped green serpentine base.
+   // Mineral codes are square roots of the linear ramp, after the fleck.
+   if(rho49>.088){
+    float quartz62=lathe62(point49,rho49,dx56,dy56,true);
+    if(quartz62<.99){
+     float value62=9.*quartz62*quartz62;
+     vec3 cut62=mix(vec3(.37,.32,.33)+vec3(1.23,.635,.62)*value62,
+                   vec3(.299,.288,.30)+vec3(.972,.573,.571)*value62,dusk);
+     float grade62=1.-.38*smoothstep(.0046,.011,min(length(dx56),length(dy56)));
+     vec3 foundation62=mix(stoneBase62,rgb,.22);
+     vec3 colour62=foundation62*cut62;
+     // The clear coat has a weak first surface. The lower bevel
+     // reflects the desk, and the lower brass inlay shades the bevel.
+     float shoulder62=smoothstep(.33,.86,receivingNormal.y);
+     float glaze62=smoothstep(.62,.99,dot(rayToCourt,normalize(deskL)));
+     colour62+=vec3(.0096,.005,.002)*shoulder62*glaze62;
+     colour62+=slip49*.42;
+     colour62*=.53+.47*smoothstep(-.061,-.054,z49);
+     rgb=mix(rgb,colour62,grade62);
+    }
+   }
   }
  }
  if(k==32)rgb*=vec3(.92,1.071,1.31);
@@ -2442,7 +2577,7 @@ void main(){
     // A pear-shaped opal lamp, 66 by 100 mm. Scattering inside the
     // glass softens the limb. No cloth folds or cut-off from the shade.
     float body49=1.-.125*pow(max(0.,1.-abs(dot(receivingNormal,V))),2.);
-    rgb=rgb*.068+vec3(1.,.522,.189)*(6.36*body49);
+    rgb=rgb*.068+vec3(1.,.522,.189)*(5.52*body49);
    }else{
     float u49=clamp((h49-.365)/.222,0.,1.);
     vec2 spoke49=local49.xz/max(.001,radial49);
@@ -2458,12 +2593,12 @@ void main(){
      // inside of the cone. Its rim overhangs the silk by about 14 mm.
      // Broaden its one-sided transition only by the local pixel span.
      float below49=deskL.y;
-     float width49=clamp(.00077+.64*deskFootprint.y,.0009,.013);
+     float width49=clamp(.00144+.82*deskFootprint.y,.00185,.013);
      float profile49=.198-.091*u49-.008*sin(3.14159265*u49);
-     float overlap49=max(.012,.01436-.18*(radial49-profile49)*detail49);
+     float overlap49=max(.0109,mix(.01436,.01193,dusk)-.18*(radial49-profile49)*detail49);
      float beam49=max(0.,below49)/overlap49;
-     float disk49=smoothstep(-width49,width49,below49)*inversesqrt(1.+beam49*beam49);
-     float light49=disk49*disk49*disk49;
+     float disk49=inversesqrt(1.+beam49*beam49);
+     float light49=disk49*disk49*disk49*smoothstep(-width49,width49,below49);
      vec3 base49=mix(vec3(1.28,.787,.455),vec3(.776,.372,.137),dusk);
      base49*=1.-.115*smoothstep(.47,.596,h49);
      silk49=base49*(1.+.10*inside49)+vec3(1.,.585,.226)*mix(7.7,10.67,dusk)*light49;
@@ -2518,6 +2653,24 @@ void main(){
      float overlap49=study49?.47:mix(.44,.208,dusk);
      silk49*=mix(overlap49,.937,wrap49);
     }else silk49*=1.-.17*turned49+.027*nap49;
+    // One-sided disk light. The lower western skirt also faces
+    // the fire aperture. The upper cloth sees the shaded desk side.
+    float azimuth62=smoothstep(.696,.978,dot(spoke49,normalize(fire.xz)));
+    float east62=dusk*azimuth62*(1.-smoothstep(.378,.445,h49));
+    if(study49){
+     float inside62=smoothstep(.447,.459,h49)*(1.-smoothstep(.462,.519,h49));
+     silk49*=1.-.154*dusk*inside62+.213*east62;
+    }
+    // The hem is a doubled roll of dyed silk with a woven core.
+    // Add the warm lining behind it as the three radii merge
+    // into one sample. The real pleat normals above remain intact.
+    if(axis>1.5){
+     float bottom62=1.-smoothstep(.38,.56,h49);
+     float woven62=smoothstep(.00155,.0065,min(length(dx56),length(dy56)));
+     float sheath62=study49?.052+.15*woven62+.091*bottom62:
+           mix(.24*woven62,-.071+.106*bottom62,dusk);
+     silk49*=1.+sheath62;
+    }
     rgb=rgb*.167+silk49;
    }
   }else if(k==5&&linen49&&toHem49<.003&&abs(vStyle.r-.54118)<.002){
@@ -2528,6 +2681,13 @@ void main(){
    vec3 scatter49=study49?vec3(.437,.163,.074):vec3(1.90,.609,.153);
    rgb*=1.-.358*fine49*(1.-stitch49);
    rgb+=scatter49*mix(.071,stitch49,.34+.66*fine49);
+   // As the sewn centre approaches the sampling limit, the two
+   // illuminated turns on either side contribute to its apparent width.
+   float skirt62=1.-smoothstep(.392,.549,h49);
+   float small62=smoothstep(.00095,.00548,min(length(dx56),length(dy56)));
+   float thread62=study49?.39+.112*small62:
+      mix(.226+.141*skirt62+.127*small62,-.205+.708*skirt62,dusk);
+   rgb*=1.+thread62;
   }else if(k==8){
   // The parchment is brightest opposite its bulb. Radial fibres,
   // overlapping stock and the doubled hems attenuate the edges.
@@ -2797,6 +2957,76 @@ void main(){
   }else if(k==2&&run57>.688&&abs(vStyle.a-.780392)<.0019){
    float bevel57=1.-smoothstep(.0,.008,abs(run57-.704));
    rgb*=vec3(.993,.974,.955)*(1.-.168*bevel57);
+  }
+ }
+ // Open journal. The ruled leaves lie across the fold, with the
+ // fountain pen running 0.172 radians across the page direction.
+ if(abs(p.x-4.081)<.176&&abs(p.z+3.761)<.15&&p.y>.7698&&p.y<.8043){
+  int finish62=int(vStyle.r*255.+.5);
+  vec2 pen62=p.xz-vec2(4.17485,-3.752925);
+  vec2 penX62=vec2(.996304,-.085894);
+  vec2 penY62=vec2(.085894,.996304);
+  vec2 body62=vec2(dot(pen62,penX62),dot(pen62,penY62));
+  vec2 from62=vec2(p.x-4.081,-p.z-3.761);
+  vec2 pad62=vec2(dot(from62,penX62),dot(from62,penY62));
+  if(k==0&&(finish62==166||(finish62==191&&vMatter.r>.774))&&p.y>.7816){
+   // Both leaves carry twenty 0.2 mm rules, pitched at 8.33 mm.
+   // Integrate the physical width over both pixel axes. The ruled
+   // strips and the stock underneath agree even at a raking angle.
+   vec2 across62=vec2(.085894,-.996304);
+   vec2 step62=abs(vec2(dot(dx56.xz,across62),dot(dy56.xz,across62)));
+   float visible62=1.-smoothstep(.0023,.0056,max(step62.x,step62.y));
+   float run62=clamp(floor((.07540-pad62.y)/.00833+.5),0.,19.);
+   float error62=pad62.y+run62*.00833-.07540;
+   float amount62=clamp(stringArea56(error62+.00010,step62)-stringArea56(error62-.00010,step62),0.,1.);
+   float length62=lineAt(abs(pad62.x),.016,.139,.00093);
+   float rows62=length62*lineAt(pad62.y,-.0867,.0795,.0019);
+   rgb*=1.-vec3(.66638,.52070,.43172)*(1.+mix(.655,.323,dusk)*smoothstep(.00022,.00081,max(step62.x,step62.y)))*mix(.024,amount62,visible62)*rows62;
+   // The archive already includes the diffuse pen shadow. Restrict
+   // it to the contact and shift the direct component with the lamp.
+   float height62=clamp(.79148-p.y,.0001,.014);
+   float runout62=max(0.,abs(body62.y)-.062);
+   float radius62=length(vec2(body62.x,runout62));
+   if(radius62<.058){
+    float cap62=.00678+.00067*(1.-smoothstep(.010,.020,body62.y));
+    float pitch62=min(.006,.41*(length(dx56)+length(dy56)));
+    float contact62=1.-smoothstep(.0044,.0095+pitch62,radius62);
+    float soft62=1.-smoothstep(.008,.044,radius62);
+    vec2 toLamp62=deskL.xz*(height62/max(.33,deskL.y));
+    vec2 beam62=body62+vec2(dot(toLamp62,penX62),dot(toLamp62,penY62));
+    float width62=.0014+pitch62+.17*height62/max(.33,deskL.y);
+    float offset62=length(vec2(beam62.x,max(abs(beam62.y)-.062,0.)));
+    float shade62=1.-smoothstep(cap62-width62,cap62+width62,offset62);
+    float area62=1.-smoothstep(.003,.010+pitch62,min(length(dx56),length(dy56)));
+    float fill62=1.+soft62*mix(.194,.456,dusk);
+    float ray62=1.-shade62*mix(.053,.396,dusk);
+    float near62=1.-contact62*mix(.564,.612,dusk);
+    rgb*=mix(1.,fill62*ray62*near62,area62);
+   }
+  }else if((k==0&&finish62==56)||(k==6&&finish62==74)){
+   // Paper reflected by the barrel and the gilt clasp. Use the
+   // metal or lacquer normal, with soft falloff over the horizon.
+   float page62=1.-smoothstep(-.46,.38,rayToCourt.y);
+   float side62=1.-smoothstep(.43,.84,receivingNormal.y);
+   float paper62=.26*side62+.74*page62;
+   float penGlint62=max(0.,dot(normalize(deskL),rayToCourt));
+   float pearl62=.092/(1.092-penGlint62);
+   if(k==0){
+    rgb+=mix(vec3(.082,.069,.053),vec3(.0085,.0068,.0041),dusk)*paper62;
+    rgb+=vec3(.109,.064,.027)*pearl62*pearl62;
+   }else{
+    rgb*=vec3(1.169,1.08,.919);
+    rgb+=vec3(.073,.038,.011)*(.29*paper62+pearl62*pearl62);
+   }
+  }else if(k==0&&finish62==140&&abs(pad62.x)<.034){
+   // The marker receives a second bounce off the turns of paper.
+   rgb*=vec3(1.88,1.98,2.06);
+   rgb+=mix(vec3(.019,.014,.009),vec3(.004,.005,.003),dusk);
+  }else if(k==4&&(finish62==140||finish62==145)){
+   float flange62=smoothstep(.145,.158,abs(pad62.x));
+   float lip62=max(flange62,smoothstep(.097,.108,abs(pad62.y)));
+   rgb*=mix(vec3(1.45,1.49,1.57),vec3(1.23,1.31,1.41),dusk);
+   rgb+=vec3(.014,.007,.002)*lip62*(1.-.68*dusk);
   }
  }
  if(k==11)rgb*=deskShadow(p,dusk)*deskLines(p,receivingNormal,deskFootprint);

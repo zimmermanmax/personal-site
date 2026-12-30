@@ -4,7 +4,7 @@ import { stampLight } from './book-light.js';
 // In the reader the front faces the camera and the spine sits on its left.
 import * as THREE from 'three';
 import { paintBookBack, createShelfPaperMaterial } from './book-finish.js';
-import { enrich, grain, nativeFold, foldReturns, roundedCase, handDetails, nativeCordMaterial, cordDye, threadPitch, threadStock, liningDepth, jacketGeometry, cutLeaves, wrap, shelfLight, handLight } from './binding-tools.js';
+import { tailpiece62, enrich, grain, nativeFold, foldReturns, roundedCase, handDetails, nativeCordMaterial, cordDye, threadPitch, threadStock, liningDepth, jacketGeometry, cutLeaves, wrap, shelfLight, handLight } from './binding-tools.js';
 import { stock, finishRoughness, signatures, detailTile, jacketPreview61 } from './shelf-press.js';
 
 const loader=new THREE.TextureLoader();
@@ -264,6 +264,7 @@ export function heldBook(book,slot){
   const backCanvas=document.createElement('canvas');
   if(book.description?.reviewStatus==='reviewed'&&book.description.text){
     paintBookBack(backCanvas,book,color,d/h);
+    tailpiece62(backCanvas,copy,false);
   }else{
     blankReverse(backCanvas,id,color,d/h);
   }
@@ -283,6 +284,7 @@ export function heldBook(book,slot){
         const c=await detailTile('reverse',print.rear,high);
         if(disposed||(refined&&!high))return;
         refined=high;
+        if(high)tailpiece62(c,copy,true);
         backCanvas.getContext('2d').drawImage(c,0,0,backCanvas.width,backCanvas.height);
         backTexture.needsUpdate=true;
       };
@@ -310,7 +312,10 @@ export function heldBook(book,slot){
       // The packed back is the saved library description, not a scanned cover.
       if(packet.back==='files/back/'+id+'.png'&&book.description?.reviewStatus==='reviewed'){
         const image=await new THREE.ImageLoader().loadAsync('./fireside/'+packet.back+(id==='12589218'?'?v=48':''));
-        if(!disposed){installPrint(backTexture,image);}
+        if(!disposed){
+          if(tailpiece62(backCanvas,copy,false,image))backTexture.needsUpdate=true;
+          else installPrint(backTexture,image);
+        }
       }
     }));
   }
