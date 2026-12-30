@@ -194,7 +194,7 @@ const surface=/* glsl */`
     #endif
     #if defined(TERRAIN) || defined(WATER) || defined(VERGE)
       vec2 uv=(p.xz+vec2(20.,46.))/vec2(64.,90.);
-      vec4 ground=texture2D(woodlandFloor,uv);
+      vec4 ground=texture2D(woodlandFloor,uv,.24);
       sunSky=ground.rg;
     #endif
     #ifdef WATER
@@ -202,7 +202,10 @@ const surface=/* glsl */`
     #else
       #ifdef TERRAIN
         vec3 rolling=grain(p.xz*1.63);
-        vec3 granular=grain(p.xz*42.);
+        vec2 span=max(abs(dFdx(p.xz)),abs(dFdy(p.xz)));
+        float footprint=max(span.x,span.y);
+        float flurry=1.-smoothstep(.004,.030,footprint);
+        vec3 granular=mix(vec3(.5),grain(p.xz*41.),.61*flurry);
         float drift=.62*rolling.r+.26*rolling.g+.12*granular.r;
         float weathered = smoothstep(.013,.14,ground.b + (drift-.5)*.062);
         float beach=smoothstep(-.294,-.16,p.y + .042*(drift-.5));
@@ -211,11 +214,13 @@ const surface=/* glsl */`
         n=normalize(mix(n,vec3(0.,1.,0.),.58)+vec3(rolling.gb-.5,0.).xzy*.15+
                     vec3(granular.rg-.5,0.).xzy*.07);
         #ifdef GRAVEL
-          float grit=grain(p.xz*92.).r;
+          // Stop resolving individual bits of gravel before they
+          // cover less than a pixel, particularly at grazing angles.
+          float grit=mix(.5,grain(p.xz*72.).r,.54*(1.-smoothstep(.002,.014,footprint)));
           float t=smoothstep(.015,.19,ground.a);
-          float crust=smoothstep(.29,.73,drift+.3*(granular.r-.5));
+          float crust=smoothstep(.24,.79,drift+.19*(granular.r-.5));
           float tracks=1.-smoothstep(.055,.115,abs(ground.a-.29));
-          snow=1.-t*clamp(.66-.63*crust+.18*tracks+.4*(grit-.5),.03,.98);
+          snow=1.-t*clamp(.66-.63*crust+.18*tracks+.26*(grit-.5),.03,.98);
           albedo*=vec3(.55,.54,.52)*(.38+grit);
         #endif
         #ifdef BANK
@@ -262,25 +267,31 @@ const surface=/* glsl */`
         float y=vSprig.y;
         vec2 st=vec2(vSprig.z>.5?vSprig.x:1.-vSprig.x,y);
         st.y+=.027*(vSprig.z-.5);
-        float mask=texture2D(shootMask,st).r;
+        float mask=texture2D(shootMask,st,.46).r;
         float aa=smoothstep(.018,.15,fwidth(y));
         float coverage=smoothstep(.22-.12*aa,.68-.29*aa,mask);
         if(coverage<.13)discard;
-        alpha=coverage;
+        // The HDR target is single-sample. Its alpha marks moving
+        // coverage for the temporal resolve. Static cutouts must
+        // participate in the same four exposures as the ground.
+        alpha=1.;
         float tip=1.-smoothstep(.75,1.,y);
         float shade=.69+.64*vSprig.z;
         albedo*=shade*vec3(.92,1.09,1.06)*(.70+.49*coverage);
         float frost=haze(p.xz*4.1+vec2(.8,-.75)*p.y);
         float pockets=frost+.17*(vSprig.z-.5)+.13*abs(n.y);
-        snow=.84*smoothstep(.689,.82,pockets)*(.61+.39*tip);
+        float distant=smoothstep(2.5,15.,length(p-cameraPosition));
+        snow=(.69-.23*distant)*smoothstep(.644,.915,pockets)*(.61+.39*tip);
         wrap=.39;
       #endif
       #ifdef BOUGH_SNOW
-        float mask=texture2D(shootMask,vSprig.xy).r;
+        float mask=texture2D(shootMask,vSprig.xy,.43).r;
         alpha=smoothstep(.065,.45,mask);
         if(alpha<.12)discard;
+        alpha=1.;
         float crystal=haze(p.xz*10.+p.y);
-        snow=.83+.17*crystal;
+        float distant=smoothstep(3.,23.,length(p-cameraPosition));
+        snow=(.792+.143*crystal)*(1.-.319*distant);
         cover*=.68+.41*crystal;
         wrap=.32;
       #endif
@@ -297,7 +308,7 @@ const surface=/* glsl */`
         wrap=.3;
         albedo=vec3(.083,.052,.031);
         if(vRole>1.5)albedo=vec3(.042,.075,.048)*(.46+vRole*.14);
-        if(vRole>4.5)snow=.95;
+        if(vRole>4.5)snow=.89-.34*smoothstep(4.,20.,length(p-cameraPosition));
         if(vRole>5.5){snow=0.;albedo=vec3(.315,.274,.208);}
         albedo*=.68+.65*branch;
       #endif
@@ -329,7 +340,7 @@ const surface=/* glsl */`
 export function applySnowMaterial(material, uniforms, type) {
   const features=type.split(' ').map(k=>'#define '+k+'\n').join('');
   const fragment=features+atmosphere+parameters+(type==='WATER'?creek:'')+surface;
-  material.alphaToCoverage=type==='EVERGREEN'||type==='BOUGH_SNOW';
+  material.alphaToCoverage=false;
   material.onBeforeCompile=shader=>{
     Object.assign(shader.uniforms,uniforms);
     shader.vertexShader=features+vertexShader;

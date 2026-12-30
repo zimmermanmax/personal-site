@@ -42,10 +42,10 @@ function seePiece(index){
   pieceMoved=true;
   detailView={helmet,group,old:camera.position.clone(),yaw,pitch,fov:camera.fov,
     center:group.position.toArray(),
-    turn:helmet?.49:.105,tilt:helmet?.105:.09};
+    turn:helmet?.76:.058,tilt:helmet?.089:.051};
   framePiece(true);
   canvas.style.cursor='grab';
-  toast(helmet?'Michigan State · Drag to turn the helmet':'Tom Izzo · Drag to turn the basketball',2150);
+  toast(helmet?'2014 Michigan State · Drag to turn the helmet':'Wilson Solution · Drag to turn the signed ball',2150);
   review.event(helmet?'helmet':'basketball');
 }
 function framePiece(fit=false){
@@ -54,7 +54,7 @@ function framePiece(fit=false){
   const radius=.546,c=Math.cos(tilt)*radius;
   camera.position.set(x+c*Math.cos(turn),h+radius*Math.sin(tilt),z-c*Math.sin(turn));
   if(fit){
-    const vertical=helmet?.375:.348,horizontal=helmet?.409:.35;
+    const vertical=helmet?.345:.333,horizontal=helmet?.379:.344;
     camera.fov=Math.min(90,THREE.MathUtils.radToDeg(2*Math.atan(Math.max(vertical,horizontal/camera.aspect)/(2*radius))));
     camera.updateProjectionMatrix();
   }

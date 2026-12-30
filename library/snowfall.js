@@ -38,25 +38,26 @@ export function createSnowfall(scene, roofTriangles, terrainTriangles) {
   const attribute=new THREE.BufferAttribute(positions,3).setUsage(THREE.DynamicDrawUsage);
   geometry.setAttribute('position',attribute);
   geometry.setAttribute('flake',new THREE.BufferAttribute(seeds,1));
-  const dusk={value:0},clock={value:0};
+  const dusk={value:0};
   const material=new THREE.ShaderMaterial({
     name:'Snowfall · drifting crystals',transparent:true,depthWrite:false,
     // Keep the same colour blend while recording flake coverage in alpha.
     blending:THREE.CustomBlending,blendSrc:THREE.SrcAlphaFactor,blendDst:THREE.OneMinusSrcAlphaFactor,
     blendSrcAlpha:THREE.ZeroFactor,blendDstAlpha:THREE.OneMinusSrcAlphaFactor,
-    uniforms:{ dusk,clock },
+    uniforms:{ dusk },
     vertexShader: /* glsl */`
       attribute float flake;
       varying float opacity;
-      uniform float clock;
       void main(){
         vec4 eye=modelViewMatrix*vec4(position,1.);
         float d=length(eye.xyz);
-        float phase=flake*137.+clock*(.87+flake);
-        float shimmer=.85+.15*sin(phase);
-        float diameter=(7.8+10.*flake)*shimmer/max(.3,d);
-        opacity=(.55+.31*flake)*shimmer*(1.-smoothstep(12.,25.,d))*smoothstep(.22,1.15,d);
-        gl_PointSize=clamp(diameter,1.35,16.);
+        // A distant flake contributes its projected area to a
+        // smoothly filtered footprint instead of blinking between pixels.
+        float diameter=(7.3+8.3*flake)/max(.32,d);
+        float extent=clamp(sqrt(5.76+diameter*diameter),2.4,14.);
+        float energy=min(1.,diameter*diameter/(extent*extent));
+        opacity=(.48+.23*flake)*energy*(1.-smoothstep(11.,23.,d))*smoothstep(.29,1.14,d);
+        gl_PointSize=extent;
         gl_Position=projectionMatrix*eye;
       }`,
     fragmentShader: /* glsl */`
@@ -64,8 +65,8 @@ export function createSnowfall(scene, roofTriangles, terrainTriangles) {
       varying float opacity;
       void main(){
         vec2 xy=gl_PointCoord*2.-1.;
-        float cover=1.-smoothstep(.03,1.,dot(xy,xy));
-        vec3 albedo=mix(vec3(1.44,1.57,1.69),vec3(.34,.45,.69),dusk);
+        float cover=exp(-3.76*dot(xy,xy))*(1.-smoothstep(.61,1.,dot(xy,xy)));
+        vec3 albedo=mix(vec3(1.14,1.28,1.46),vec3(.229,.347,.538),dusk);
         gl_FragColor=vec4(albedo,cover*opacity);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -77,7 +78,6 @@ export function createSnowfall(scene, roofTriangles, terrainTriangles) {
     groundHeight,
     setDusk(t){dusk.value=t;},
     update(dt,time) {
-      clock.value=time;
       const breeze=.086+.052*Math.sin(time*.41);
       for(let i=0;i<count;i++) {
         const k=i*3,s=seeds[i],phase=s*731+time*(.64+s);

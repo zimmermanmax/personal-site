@@ -230,6 +230,8 @@ vec4 traceReflection(){
 void main(){gl_FragColor=traceReflection();}`;
 const develop=cameraSpace+`
 uniform sampler2D lightMap,shadeMap,bloomMap;
+uniform vec3 worldEye;
+uniform mat3 worldAxes;
 uniform vec2 small;
 #ifdef TRACING
  ${surfaces}
@@ -242,7 +244,7 @@ uniform vec2 small;
  // Reproject a static world point into the preceding jittered view.
  // The fourth channel carries its own linear depth, or zero for moving
  // coverage. A newly exposed face cannot borrow a foreground colour.
- vec3 historyResolve(vec3 c,vec4 frame,float z){
+ vec3 historyResolve(vec3 c,vec4 frame,float z,bool woodland){
   if(history.x<=0.||frame.a<.995)return c;
   vec4 prev=reproject*vec4(unproject(at,z),1.);
   if(prev.w<plane.x)return c;
@@ -252,17 +254,27 @@ uniform vec2 small;
   vec4 past=textureLod(previousMap,uv,0.);
   float dz=abs(prev.w-past.a);
   float threshold=.0016+.006*prev.w;
-  if(dz>=threshold)return c;
+  if(past.a<.01)return c;
+  if(!woodland&&dz>=threshold)return c;
   vec2 delta=(at-uv)/px;
   float motion=length(delta);
   float keep=(1.-smoothstep(.16*threshold,threshold,dz))*history.x;
+  // On thin needles a small change in raster coverage can switch
+  // the centre sample between a branch and its own snowy background.
+  // Only relax the depth test for slight motion beyond the room.
+  if(woodland&&past.a>1.5){
+   float nearGap=abs(past.a-prev.w)/max(1.,min(past.a,prev.w));
+   float farField=smoothstep(2.,8.,min(past.a,prev.w));
+   float coverage=mix(1.-smoothstep(.13,.59,nearGap),1.,farField);
+   keep=max(keep,coverage*.996*history.x*(1.-smoothstep(6.,33.,motion)));
+  }
   // Clip in linear colour against the current footprint, including its
   // occlusion and exposure. The small allowance preserves penumbras.
   vec3 a=textureLod(lightMap,at+vec2(px.x,0.),0.).rgb;
   vec3 b=textureLod(lightMap,at-vec2(px.x,0.),0.).rgb;
   vec3 d=textureLod(lightMap,at+vec2(0.,px.y),0.).rgb;
   vec3 e=textureLod(lightMap,at-vec2(0.,px.y),0.).rgb;
-  vec3 gain=clamp((c+.006)/(frame.rgb+.006),vec3(.54),vec3(1.42));
+  vec3 gain=woodland?vec3(1.-.355*dot(at-.5,at-.5)):clamp((c+.006)/(frame.rgb+.006),vec3(.54),vec3(1.42));
   vec3 lo=min(c,min(min(a,b),min(d,e))*gain),hi=max(c,max(max(a,b),max(d,e))*gain);
   vec3 pad=.045*c+.0025;
   vec3 old=clamp(past.rgb,lo-pad,hi+pad);
@@ -270,8 +282,8 @@ uniform vec2 small;
   // flow. A changing highlight has a shorter memory than flat paint.
   vec3 relative=abs(c-past.rgb)/(.029+c+abs(past.rgb));
   float shiftLight=max(relative.r,max(relative.g,relative.b));
-  keep*=1.-.72*smoothstep(.13,.65,shiftLight);
-  keep*=mix(.77,.39,smoothstep(1.,54.,motion));
+  keep*=1.-(woodland?.146:.72)*smoothstep(.13,.65,shiftLight);
+  keep*=woodland?mix(.853,.48,smoothstep(4.,45.,motion)):mix(.77,.39,smoothstep(1.,54.,motion));
   keep*=1.-smoothstep(64.,145.,motion);
   return mix(c,old,keep);
  }
@@ -324,6 +336,25 @@ void main(){
   // Hits replace a small amount of the baked response, misses leave it intact.
   c+=(bounce.rgb-bounce.a*c)/received;
  #endif
+ #ifndef STORED
+  vec3 outdoors=worldEye+worldAxes*vec3((2.*at-1.+shift)*lens,-1.)*z;
+  bool woodland=outdoors.z< -8.47||outdoors.z>2.89||outdoors.x>9.08||outdoors.x<-.13;
+  if(woodland){
+   // Filter unresolved contrast, especially needles against snow,
+   // in local exposure space. Never put moving snow in the history.
+   vec2 d=px*.62;
+   vec3 c0=textureLod(lightMap,at+d,0.).rgb;
+   vec3 c1=textureLod(lightMap,at-d,0.).rgb;
+   vec3 c2=textureLod(lightMap,at+vec2(-d.x,d.y),0.).rgb;
+   vec3 c3=textureLod(lightMap,at+vec2(d.x,-d.y),0.).rgb;
+   vec3 tones=vec3(.22,.68,.1);
+   vec3 mean=.25*(c0+c1+c2+c3);
+   float variation=dot(max(max(c0,c1),max(c2,c3))-min(min(c0,c1),min(c2,c3)),tones);
+   float detail=max(variation,abs(dot(c-mean,tones)));
+   float amount=smoothstep(.022,.239,detail/(.065+dot(c+mean,tones)*.5));
+   c=mix(c,mean*(c+.015)/(frame.rgb+.015),amount*.755);
+  }
+ #endif
  float lum=dot(c,vec3(.2126,.7152,.0722));
  c*=mix(visible/total,1.,smoothstep(.51,1.28,lum));
  c+=texture2D(bloomMap,at).rgb*.099;
@@ -331,7 +362,7 @@ void main(){
  vec2 r=at-.5;c*=1.-.355*dot(r,r);
  #ifdef MOVING
   c=clamp(c,vec3(0.),vec3(48.));
-  gl_FragColor=vec4(historyResolve(c,frame,z),frame.a<.995?0.:z);
+  gl_FragColor=vec4(historyResolve(c,frame,z,woodland),frame.a<.995?0.:z);
  #elif defined(STORED)
   // Compress linear values into four small sample buffers. Keep the
   // highlight range for the common tone mapper after reconstruction.
@@ -476,7 +507,7 @@ function pipeline(renderer,scale,refine,traceable,motion,stop){
  const sheen=traceable&&buffer(nearest);
  const surface={axes:new THREE.Matrix3(),eye:new THREE.Vector3(),quality:shared.quality};
  const trace=traceable&&pass(reflection,{...shared,...surface});
- const expose={...shared,...surface,small,shadeMap:shade.texture,bloomMap:bloom.texture,
+ const expose={...shared,...surface,worldEye:surface.eye,worldAxes:surface.axes,small,shadeMap:shade.texture,bloomMap:bloom.texture,
    reflectionMap:traceable?sheen.texture:null};
  const finish=!motion&&pass((traceable?'#define TRACING\n':'')+develop,expose,true);
  const record=refine&&pass('#define TRACING\n#define STORED\n'+develop,expose);
@@ -541,9 +572,9 @@ function pipeline(renderer,scale,refine,traceable,motion,stop){
    camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
   }}
   horizon(shade);hot(bloom);horizontal(blur);vertical(bloom);
+  surface.axes.setFromMatrix4(camera.matrixWorld);
+  surface.eye.setFromMatrixPosition(camera.matrixWorld);
   if(traceable){
-   surface.axes.setFromMatrix4(camera.matrixWorld);
-   surface.eye.setFromMatrixPosition(camera.matrixWorld);
    trace(sheen);
   }
   if(still){

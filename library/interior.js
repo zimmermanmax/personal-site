@@ -9,7 +9,7 @@ import {paneData,panesGLSL} from './panes.js';
 const desk=deskShadow();
 const base='./assets/walk28/', local='./assets/room29/';
 async function read(name){
- const res=await fetch(['diffuse.bin','keepsakes.bin'].includes(name)?'./assets/light30/'+name:local+name);
+ const res=await fetch(name==='keepsakes.bin'?'./assets/sport32/'+name:name==='diffuse.bin'?'./assets/light30/'+name:local+name);
  if(!res.ok)throw Error('Room resource unavailable: '+name);
  return res;
 }
@@ -122,6 +122,10 @@ void main(){
  // Recombine independently transported sources before interpolation. A reserved
  // aperture byte leaves moving pieces on the original analytic lighting path.
  vAccess.a=-1.;
+ // Shed the shelf's directional occlusion when the reader lifts a piece.
+ // Its recesses stay shaded even while they turn towards the windows.
+ if(vKind>=32.&&w.x>.39)vAccess.gb=vec2(mix(.32,1.,smoothstep(.07,.82,vAccess.x)));
+ if(vKind>=34.&&vKind<=36.)vUV=position.xy+vec2(.85,-.67)*position.z;
  if(fieldSky.a<.999){
   vec4 daylight=fieldSky*fieldSky,practical=fieldLamp*fieldLamp;
   vAccess.a=daylight.a*4.031558;
@@ -193,36 +197,37 @@ void ballFinish(vec3 p,vec2 uv,float footprint,inout vec3 col,inout vec3 N,inout
     vec2 du=dFdx(uv),dv=dFdy(uv);
     vec3 dx=dFdx(p),dy=dFdy(p);
     float pixel=max(footprint,max(length(du),length(dv)));
-    float detail=1.-smoothstep(.00042,.00195,pixel);
+    float detail=1.-smoothstep(.00044,.00173,pixel);
+    float hide=step(.1,col.r)*(1.-step(.28,col.g));
+    float press=mix(.52,1.,hide*step(.4,col.r));
     float dye=marble(uv*32.)-.5;
-    float cloud=marble(uv*77.+2.1*dye)-.5;
-    float rub=smoothstep(.60,.91,marble(uv*19.+cloud*.13));
-    col*=1.+.163*dye+.123*cloud;
-    col=mix(col,col*vec3(1.078,1.142,1.19),rub);
-    r-=.055*rub;
+    float cloud=marble(uv*81.+1.56*dye)-.5;
+    float rub=smoothstep(.60,.92,marble(uv*19.+cloud*.13))*hide;
+    col*=1.+press*(.146*dye+.124*cloud);
+    col=mix(col,col*vec3(1.052,1.137,1.176),rub);
+    r-=.043*rub;
     if(detail>.001){
-        vec2 wander=vec2(marble(uv*198.),marble(uv*198.+vec2(.38,29.1)))-.5;
-        vec2 chart=(uv/.00245+.112*wander)*vec2(1.,.57735027);
+        vec2 drift=vec2(marble(uv*199.),marble(uv*199.+vec2(.38,29.1)))-.5;
+        vec2 chart=(uv/.00245+.131*drift)*vec2(1.,.57735027);
         vec2 a=(fract(chart)-.5)*vec2(1.,1.73205081);
         vec2 b=(fract(chart+.5)-.5)*vec2(1.,1.73205081);
         vec2 nearest=dot(a,a)<dot(b,b)?a:b;
-        vec2 centre=chart-nearest*vec2(1.,.57735027);
+        vec2 centre=round((chart-nearest*vec2(1.,.57735027))*2.);
         float leather=grain(centre)-.5;
-        float radius=.472+.049*leather;
-        float d=length(nearest);
-        float t=clamp((d-.139)/(radius-.139),0.,1.);
+        float radius=.458+.050*leather;
+        float d=length(nearest*vec2(1.+.091*leather,1.-.058*leather));
+        float t=clamp((d-.124)/(radius-.124),0.,1.);
         float crown=1.-t*t*(3.-2.*t);
         float fibre=(grain(floor(uv*3840.))-.5)*(1.-smoothstep(.00012,.00056,pixel));
-        col*=1.+detail*(.203*(crown-.414)+.081*leather+.104*fibre);
-        r=clamp(r+detail*(.093*(.414-crown)+.032*fibre),.4,.78);
-        // A gradient in the actual UV chart, carried into the scene by
-        // its cotangent frame. The detail fades before the lattice aliases.
+        col*=1.+press*detail*(.267*(crown-.324)+.095*leather+.11*fibre);
+        r=clamp(r+press*detail*(.107*(.324-crown)+.041*fibre),.37,.81);
+        // Carry the radial gradient in the actual panel chart, including
+        // reflected UV islands. Fade it before the lattice aliases.
         vec3 U=cross(dy,N),V=cross(N,dx);
         float jac=dot(dx,U);
-        vec2 slope=nearest*(1.24*t*(1.-t)/max(.006,d));
-        float lip=col.r<.33?.59:1.;
+        vec2 slope=nearest*(1.48*t*(1.-t)/max(.006,d));
         vec3 normalShift=(dot(du,slope)*U+dot(dv,slope)*V)*(sign(jac)/max(abs(jac),1.e-14));
-        N=normalize(N+normalShift*(detail*detail*lip));
+        N=normalize(N+normalShift*(detail*detail*press));
     }
 }
 
@@ -290,8 +295,8 @@ void main(){
   }
   if(k==38){col=vec3(.95,.817,.62);r=.395;metal=.28;}
   if(k==34||k==35||k==36){
-   // Coated fiberglass shell, applied graphics and powder-coated steel.
-   vec2 pat=p.xy+vec2(.85,-.67)*p.z;
+   // Coated shell, applied graphics and powder-coated steel.
+   vec2 pat=vUV;
    float peel=(marble(570.*pat)-.5)*(1.-smoothstep(.0004,.0018,footprint));
    float wear=(marble(73.*pat)-.5)*nearDetail;
    r+=.045*peel+.022*wear;
@@ -539,7 +544,7 @@ void main(){
  float smallL=studyBeam*mix(1.,1.077,dusk)+wingBeam*mix(1.,1.153,dusk);
  smallL+=lamp(N,vec3(7.78,1.23,-7.44)-p,.186,.06)*mix(1.,.22,dusk);
  float locality=smoothstep(.026,.32,p.x)*(1.-smoothstep(.6,1.03,p.x));
- vec3 golf=vec3(.323,2.124,-1.958)-p,helmet=vec3(.313,1.752,-.655)-p;
+ vec3 golf=vec3(.323,2.124,-1.958)-p,helmet=vec3(.317,1.7515,-.655)-p;
  float wash=lamp(N,golf,.084,.013)*smoothstep(-.01,.05,golf.y)+lamp(N,helmet,.124,.018)*smoothstep(-.01,.07,helmet.y);
  smallL+=wash*1.245*locality*(k>=32?(lifted?0.:vHot):1.);
  if(k>=32){
@@ -551,7 +556,7 @@ void main(){
   light+=vec3(.117,.072,.035)*dotL(N,vec3(.5,-.8,.2));
   if(signedBall)light+=vec3(.077,.042,.017)*(.81+.43*dusk);
  }
- vec3 displayStrip=vec3(.333,2.142,-1.445)-p;
+ vec3 displayStrip=vec3(.337,2.1415,-1.445)-p;
  if(!lifted&&p.x<.61&&abs(displayStrip.z)<.295&&p.y>1.788&&p.y<2.153){
   vec3 dxStrip=displayStrip;
   dxStrip.z-=clamp(dxStrip.z,-.088,.088);
@@ -645,8 +650,8 @@ void main(){
   // Integrate the narrow rectangular display light over the shell in
   // world space. Its apparent length changes with the viewer's angle.
   if(!signedBall){
-   float path=((lifted?1.842:1.752)-p.y)/max(.002,hRay.y);
-   vec2 hit=p.xz+path*hRay.xz-vec2(lifted?.813:.313,-.655);
+   float path=((lifted?1.842:1.7515)-p.y)/max(.002,hRay.y);
+   vec2 hit=p.xz+path*hRay.xz-vec2(lifted?.813:.317,-.655);
    float blur=.0043+path*r*r*1.27;
    vec2 edgeDist=max(vec2(0.),abs(hit)-vec2(.011,.091));
    float soft=exp(-dot(edgeDist,edgeDist)/max(1e-7,blur*blur))*step(.01,hRay.y)*(lifted?.84:vHot);
@@ -890,22 +895,35 @@ export async function loadInterior(meta,manifest,rig,progress){
   }
   await new Promise(resolve=>setTimeout(resolve,0));
  }
- const specimen=decode(await props,{"n":67237,"z":294492,"offset":0,"min":[0.07602947950363159,1.463819980621338,-1.5647838115692139],"size":[0.25987088680267334,0.6016685962677002,1.025814175605774],"uv":[-0.14477741718292236,-0.146754190325737],"uvScale":[0.2661222517490387,0.2959810197353363],"precise":true});
+ const specimen=decode(await props,{"n":96180,"z":415338,"offset":0,"min":[0.07612163573503494,1.463819980621338,-1.5646990537643433],"size":[0.259407103061676,0.6015822887420654,1.031300663948059],"uv":[-0.15701082348823547,-0.1582047939300537],"uvScale":[0.2796393930912018,0.3158571124076843],"precise":true});
  const count=specimen.attributes.position.count;
  specimen.setAttribute('keys',new THREE.BufferAttribute(new Uint8Array(count*2).fill(0x49),2));
  specimen.setAttribute('fieldSky',new THREE.BufferAttribute(new Uint8Array(count*4).fill(255),4,true));
  specimen.setAttribute('fieldLamp',new THREE.BufferAttribute(new Uint8Array(count*4),4,true));
  const keepsakes=new THREE.Group();
  keepsakes.name='Signed basketball and Michigan State helmet';
- const split=114234;
+ const split=164340;
+ // The two oval cushions support the helmet. They stay on the
+ // pedestal when the reader lifts the shell, padding and chin strap.
+ const indices=specimen.index.array,saddleStart=337242,saddleEnd=340266;
+ function cut(ids){
+  const g=new THREE.BufferGeometry();
+  for(const [name,attr]of Object.entries(specimen.attributes))g.setAttribute(name,attr);
+  g.setIndex(new THREE.BufferAttribute(ids,1));
+  return g;
+ }
+ const pads=new THREE.Mesh(cut(indices.slice(saddleStart,saddleEnd)),material('body'));
+ pads.name='Helmet display support';
+ root.add(pads);
+ const field=new indices.constructor(indices.length-split-(saddleEnd-saddleStart));
+ field.set(indices.subarray(split,saddleStart));
+ field.set(indices.subarray(saddleEnd),saddleStart-split);
  for(const helmet of [false,true]){
   const group=new THREE.Group();
   group.name=helmet?'Field helmet':'Autographed ball';
   const middle=helmet?new THREE.Vector3(.194,1.555,-.652):new THREE.Vector3(.196,1.9455,-1.4448);
   group.position.copy(middle);group.userData.home=middle;
-  const g=new THREE.BufferGeometry();
-  for(const [name,attr]of Object.entries(specimen.attributes))g.setAttribute(name,attr);
-  g.setIndex(new THREE.BufferAttribute(helmet?specimen.index.array.slice(split):specimen.index.array.slice(0,split),1));
+  const g=cut(helmet?field:indices.slice(0,split));
   for(const shape of helmet?[g]:[g,ink]){
    const m=new THREE.Mesh(shape,material('body'));
    m.position.copy(middle).negate();group.add(m);
@@ -913,5 +931,16 @@ export async function loadInterior(meta,manifest,rig,progress){
   keepsakes.add(group);
  }
  root.add(keepsakes);
+ // Continuous dark sheathing behind the seams in the south gable.
+ // Keep it inside the timber edges, above the clerestory and out
+ // of the snow. Daylight leaking between boards sparkles at a distance.
+ const back=new THREE.BufferGeometry();
+ back.setAttribute('position',new THREE.Float32BufferAttribute([
+   .058,6.59,.261,8.942,6.59,.261,8.942,6.925,.261,
+   4.5,9.378,.261,.058,6.925,.261],3));
+ back.setIndex([0,1,2,0,2,3,0,3,4]);
+ const cover=new THREE.Mesh(back,new THREE.MeshBasicMaterial({color:0x241707}));
+ cover.name='South gable sheathing';
+ root.add(cover);
  return root;
 }
