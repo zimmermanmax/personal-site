@@ -979,6 +979,34 @@ void main(){
   float run=length(ring-floor(ring)-.5);
   float sawn=rings*sin(443.*run+wear*9.+pattern*1.95);
   col*=1.+cut*(.072*sawn*nearDetail-.095);
+  nudge=(axis<.5?vec3(relief.x,relief.y,relief.y):axis<1.5?vec3(relief.y,relief.x,relief.y):vec3(relief.y,relief.y,relief.x))*(.045+.043*nearDetail);
+  // In the frame and raised panel the growth rings of each cut continue
+  // across the mitre in log coordinates. The map only stores the scalar
+  // from the solid wood shader. Light, polish and exposure still respond
+  // to the full scene and the grain stays attached as the eye moves.
+  if(k==2&&vUV.x< -9.5){
+   vec2 slice61=vUV+vec2(11.,0.);
+   float print61=textureGrad(original,slice61,sx60,sy60).r;
+   float spread61=max(length(sx60*vec2(4.,2.)),length(sy60*vec2(4.,2.)));
+   float coverage61=1.-smoothstep(.10,.26,spread61);
+   float dye61=(print61-128./255.)*(255./415.)*coverage61;
+   vec2 face61=(.5-abs(fract(slice61*vec2(4.,2.))-.5))*vec2(.6,.375)-vec2(.023,.01475);
+   float dist61=min(face61.x,face61.y);
+   float bead61=smoothstep(.051,.053,dist61)*(1.-smoothstep(.068,.070,dist61));
+   float bevel61=smoothstep(.068,.070,dist61)*(1.-smoothstep(.093,.095,dist61));
+   // The carcase is walnut. The projecting bead is rubbed oak.
+   float veneer61=smoothstep(.050,.054,dist61);
+   vec3 slope61=mix(vec3(2.15,2.22,1.86),vec3(2.03,2.18,1.86),veneer61);
+   slope61=mix(slope61,vec3(1.87,2.,1.63),bead61);
+   vec3 tone61=vec3(1.)+.93*(dye61*slope61+vec3(1.5,1.72,1.14)*max(0.,dye61));
+   vec3 match61=vMatter*vec3(1.,1.027,.98)*max(tone61,vec3(.42));
+   float strength61=.957*smoothstep(.53,.91,abs(receivingNormal.x));
+   float t61=.749+bevel61*.187+bead61*.023;
+   // Keep a little nap on end cuts. The flat faces get the open pores.
+   col=mix(col,t61*match61,strength61);
+   r=mix(r,clamp(vStyle.r+.012-dye61*.264-.041*bead61,.275,.53),strength61);
+   nudge*=1.-.49*strength61;
+  }
   col*=k==1?mix(vec3(.687,.682,.669),vec3(.734,.695,.66),dusk):vec3(.94,1.,1.096);
   if(k==2){
    float backlit=max(smoothstep(8.143,8.326,-p.z),smoothstep(8.83,8.95,p.x));
@@ -998,7 +1026,6 @@ void main(){
   // Clear oil over quarter-sawn oak. Suppress only the finest perturbations
   // once the eye cannot resolve them. Glints follow the board grain.
   if(k==1)r=clamp(r*.81+.066+.035*curl,.285,.61);
-  nudge=(axis<.5?vec3(relief.x,relief.y,relief.y):axis<1.5?vec3(relief.y,relief.x,relief.y):vec3(relief.y,relief.y,relief.x))*(.045+.043*nearDetail);
  }else if(k==3){
   vec2 uv=xy*1.3+seed;
   float bed=marble(uv*vec2(3.,7.))-.5;
@@ -2941,6 +2968,46 @@ function leafCharts41(geo,batch){
 
 // The GLTF seating swatches originally used 400 mm repeats. Recover the
 // discontinuous UVs at the roll ends without disturbing a single light sample.
+// Map a front cut to the stock from which it was made. The eight doors use
+// separate stiles and rails. The grain changes direction at the mitres.
+function doors61(geo,record,stock){
+ if(!stock||record.tex!=='body'||record.group!=='static')return false;
+ const sets={1:['west0',184814],3:['west2',95179],4:['west3',31022],5:['west1',21777]};
+ const s=sets[record.id];if(!s||record.area!==s[0]||record.n!==s[1])return false;
+ const {pigment,position,uv}=geo.attributes,k=pigment.array,p=position.array;
+ // A dedicated material can reuse the existing original sampler only on
+ // these batches with no other printed surfaces.
+ for(let i=3;i<k.length;i+=4)if(k[i]>7)return false;
+ const centres=[.785,1.345,2.06,2.62,5.885,6.445,7.16,7.72];
+ let n=0;
+ for(let i=0;i<position.count;i++){
+  if(k[4*i+3]!==2)continue;
+  const x=p[i*3],h=p[i*3+1],y=-p[i*3+2];
+  if(x<.35875||x>.382||h<.2415||h>.588)continue;
+  for(let j=0;j<8;j++){
+   const local=y-centres[j];
+   if(Math.abs(local)>.2772)continue;
+   // Earlier carcase door, behind the applied mouldings.
+   const f=geo.attributes.finish.array;
+   if(f[i*4+2]===2&&f[i*4+3]===202-28*j)continue;
+   uv.setXY(i,-11+((j%4)+.5+local/.60)/4,(Math.floor(j/4)+.5+(h-.41475)/.375)/2);
+   n++;break;
+  }
+ }
+ return n>0;
+}
+async function grain61(){
+ const raw=await packedBytes('grain61.bin');
+ if(raw.length!==2048*640)throw Error('Cabinetmaker panel dimensions');
+ const tex=new THREE.DataTexture(raw,2048,640,THREE.RedFormat);
+ tex.minFilter=THREE.LinearMipmapLinearFilter;
+ tex.magFilter=THREE.LinearFilter;
+ tex.generateMipmaps=true;
+ tex.anisotropy=4;
+ tex.name='West cabinets · cut surfaces';
+ tex.needsUpdate=true;
+ return tex;
+}
 async function rolledStock60(){
  const bytes=await packedBytes('rolled60.bin');
  if(bytes.length!==847760||bytes[0]!==85||bytes[1]!==86||bytes[2]!==54||bytes[3]!==48)throw Error('Leather packet');
@@ -3047,6 +3114,7 @@ export async function loadInterior(meta,manifest,rig,progress){
   all.reflectionMap=await radiance(small);connectBookLight(all.reflectionMap,rig.pulse);progress((++downloaded)*.44/(Object.keys(meta.images).length+3));
  }
  const leather60=rolledStock60().catch(()=>null);
+ const wood61=grain61().catch(()=>null);
  const textures=Promise.all([indirect().then(r=>all.indirectMap=r),...Object.entries(meta.images).map(([name,file])=>pic(name,base+file)),pic('kilims','./assets/light30/kilims.png'),pic('penumbra','./assets/light30/contact.png'),probes()]);
  const rail=root.userData.railPosition={value:7.60};
  // Link the shadows to the same two transforms that pickup changes.
@@ -3090,8 +3158,9 @@ export async function loadInterior(meta,manifest,rig,progress){
  }).catch(error=>{console.warn('Using room fill light',error);return null;});
  const props=packedBytes('keepsakes.bin');
  const jobs=Array.from({length:meta.parts},(_,i)=>packedBytes(i));
- const [projection,bounceField,stock60]=await Promise.all([lamps,transport,leather60]);let first=0;
+ const [projection,bounceField,stock60,walnut61]=await Promise.all([lamps,transport,leather60,wood61]);let first=0;
  if(stock60)all.rolled60=stock60.texture;
+ if(walnut61)all.wood61=walnut61;
  for(let part=0;part<jobs.length;part++){
   const bytes=await jobs[part];await textures;
   for(const record of meta.batches.filter(q=>q.part===part)){
@@ -3148,7 +3217,8 @@ export async function loadInterior(meta,manifest,rig,progress){
     root.add(fixture);
    }
    const hide60=chartArms60(geo,record,stock60);
-   const mesh=new THREE.Mesh(geo,material(hide60?'rolled60':record.tex));
+   const ink61=doors61(geo,record,walnut61);
+   const mesh=new THREE.Mesh(geo,material(ink61?'wood61':hide60?'rolled60':record.tex));
    if(record.tex==='bottle')transmission(mesh);
    mesh.name='Library / '+record.area+' / '+record.tex;mesh.userData.sector=record.area;
    if(rest[record.group]){mesh.matrix.copy(rest[record.group]);mesh.matrixAutoUpdate=false;}

@@ -53,15 +53,18 @@ export function createSnowfall(scene, roofTriangles, terrainTriangles) {
     // Keep the same colour blend while recording flake coverage in alpha.
     blending:THREE.CustomBlending,blendSrc:THREE.SrcAlphaFactor,blendDst:THREE.OneMinusSrcAlphaFactor,
     blendSrcAlpha:THREE.ZeroFactor,blendDstAlpha:THREE.OneMinusSrcAlphaFactor,
-    uniforms:{dusk,viewport},
+    uniforms:{dusk,viewport,inFlight61:{value:0}},
     vertexShader: /* glsl */`
       uniform vec4 viewport;
+      uniform float inFlight61;
       attribute float flake;
       attribute vec3 centre;
       attribute vec4 flow;
       varying float opacity;
       varying vec2 xy;
+      varying float lateral61;
       void main(){
+        lateral61=0.;
         vec4 eye=modelViewMatrix*vec4(centre,1.);
         float d=length(eye.xyz),depth=max(.38,-eye.z);
         if(eye.z>=-.25||d>=23.||flow.w<=0.){
@@ -80,21 +83,40 @@ export function createSnowfall(scene, roofTriangles, terrainTriangles) {
         float trail=.013*speed;
         vec2 extent=sqrt(vec2(width2+trail*trail,width2));
         float energy=diameter*diameter/(extent.x*extent.y);
+        // The three shutter positions have equal and opposite moments.
+        // Include their whole Gaussian support in the sprite bounds.
+        if(inFlight61>.5){
+          lateral61=.774596669*trail/sqrt(width2);
+          extent.x=extent.y+.516397779*trail;
+          energy=diameter*diameter/width2;
+        }
         opacity=(.48+.23*flake)*energy*(1.-smoothstep(11.,23.,d))*
           smoothstep(.35,1.14,d)*smoothstep(.25,.58,-eye.z)*flow.w;
         // Include the Gaussian tail. Clipping the sprite around its
         // bright core makes total light fluctuate across pixel centres.
         xy=position.xy*1.5;
         vec2 offset=mat2(axis,vec2(-axis.y,axis.x))*(extent*xy);
+        if(inFlight61>.5)xy.x*=extent.x/extent.y;
         gl_Position=projectionMatrix*eye;
         gl_Position.xy+=gl_Position.w*offset/viewport.zw;
       }`,
     fragmentShader: /* glsl */`
       uniform float dusk;
+      float point61(vec2 uv){
+        float r2=dot(uv,uv);
+        return exp(-3.76*r2)*(1.-smoothstep(1.40,2.25,r2));
+      }
       varying float opacity;
       varying vec2 xy;
+      varying float lateral61;
       void main(){
-        float cover=exp(-3.76*dot(xy,xy))*(1.-smoothstep(1.40,2.25,dot(xy,xy)));
+        // Third-order Gauss-Legendre quadrature along the true projected velocity.
+        // Independent positive weights sum to one, preserving emitted energy.
+        float cover=point61(xy);
+        if(lateral61>0.){
+          vec2 delta61=vec2(lateral61,0.);
+          cover=(8.*cover+5.*(point61(xy+delta61)+point61(xy-delta61)))*(1./18.);
+        }
         vec3 albedo=mix(vec3(1.14,1.28,1.46),vec3(.229,.347,.538),dusk);
         gl_FragColor=vec4(albedo,cover*opacity);
         #include <tonemapping_fragment>
@@ -110,6 +132,7 @@ export function createSnowfall(scene, roofTriangles, terrainTriangles) {
     update(dt,time) {
       // Reduced motion leaves the snow fixed. Let those flakes be
       // integrated like all other static points in the four exposures.
+      material.uniforms.inFlight61.value=dt>0?1:0;
       material.blendDstAlpha=dt>0?THREE.OneMinusSrcAlphaFactor:THREE.OneFactor;
       const breeze=.086+.052*Math.sin(time*.41);
       for(let i=0;i<count;i++) {

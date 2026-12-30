@@ -23,6 +23,14 @@ export function createShelfPaperMaterial(geometry,items,local=false){
   });
   geometry.setAttribute('paperSpec',new THREE.InstancedBufferAttribute(spec,4));
   geometry.setAttribute('paperPhase',new THREE.InstancedBufferAttribute(phase,4));
+  // Reuse the row's live neighbour heights and setbacks on the page heads.
+  if(local&&items.length){
+    const contact61=new THREE.InstancedBufferAttribute(new Float32Array(4*items.length),4);
+    items.forEach((s,i)=>{
+      contact61.setXYZW(i,...s.blocks);s.shadeRefs.push([contact61,i]);
+    });
+    geometry.setAttribute('paperContact61',contact61);
+  }
   const material=paperMaterial();
   material.onBeforeCompile=shader=>{
     shader.vertexShader='attribute vec4 paperSpec; attribute vec4 paperPhase;\n'+shader.vertexShader;

@@ -177,10 +177,32 @@ export function createSpines(items){
 }
 // Only exposed ends have enlarged front art. The near row already owns the
 // texture. Keep the exact board transform and room shader through the swap.
+// The board under the reader already holds the approved artwork. Cache
+// its placement against the actual catalogue object, never a similar title.
+// Only an opened book copies a tile. The detail row may then be released.
+const registered61=new WeakMap();
+export function jacketPreview61(book){
+  const r=registered61.get(book);
+  if(!r||r.id!==book.id||r.source!==book.cover)return null;
+  const {image,rect}=r.near||r;
+  const W=image.naturalWidth||image.width,H=image.naturalHeight||image.height;
+  const [u,v,a,b]=rect;
+  const x=Math.round(W*u),y=Math.round(H*(1.-v-b)),w=Math.round(W*a),h=Math.round(H*b);
+  if(!(w>0&&h>0&&x>=0&&y>=0&&x+w<=W&&y+h<=H))return null;
+  const canvas=document.createElement('canvas');
+  canvas.width=w;canvas.height=h;
+  const ctx=canvas.getContext('2d');
+  if(!ctx)return null;
+  ctx.drawImage(image,x,y,w,h,0,0,w,h);
+  return canvas;
+}
 const retainedFronts=new WeakMap();
 export function closeJacket(s,plate,rect){
   const old=retainedFronts.get(s);
   if(!old)return null;
+  const registration=registered61.get(s.book);
+  const detail={image:plate.image,rect};
+  if(registration)registration.near=detail;
   const g=jacketGeometry();
   // The temporary board updates its own contact. Never add references to
   // a permanent book slot when its close row may be removed at any time.
@@ -205,6 +227,7 @@ export function closeJacket(s,plate,rect){
     g.attributes.bindingContact.setXYZW(0,...contact);
     g.attributes.bindingContact.needsUpdate=true;
   },dispose(){
+    if(registration?.near===detail)registration.near=null;
     if(mesh.visible)placeOriginal(false);
     mesh.removeFromParent();g.dispose();mesh.material.dispose();mesh.dispose();
   }};
@@ -230,6 +253,9 @@ export function createFaces(scene,items,spineReady){
       board.updateMatrix();mesh.setMatrixAt(index,board.matrix);
       const matrix=board.matrix.clone();
       rest.push({bookId:s.bookId,index,matrix});
+      if(front&&!stamp&&s.book?.cover&&s.book.id===s.bookId){
+        registered61.set(s.book,{id:s.bookId,source:s.book.cover,image:map.image,rect:records[index].rect});
+      }
       if(front&&!stamp&&s.access!=='desk')retainedFronts.set(s,{mesh,index,matrix});
     });
     mesh.computeBoundingSphere();scene.add(mesh);batches.push({mesh,rest});
@@ -290,7 +316,9 @@ export function signatures(material,held=false){
   const base=material.onBeforeCompile;
   material.onBeforeCompile=(shader,renderer)=>{
     if(!held)base.call(material,shader,renderer);
-    const pass='varying vec4 vLeaf; varying vec2 vCut;\n';
+    const pass='varying vec4 vLeaf; varying vec2 vCut;\n'+
+      (held?'':'varying vec4 vPair61; varying vec3 vCase61;\n');
+    if(!held)shader.vertexShader='attribute vec4 paperContact61;\n'+shader.vertexShader;
     shader.vertexShader=pass+shader.vertexShader;
     if(held)shader.vertexShader='attribute vec4 paperDetail; attribute vec2 paperGrain;\n'+shader.vertexShader;
     if(!held)shader.vertexShader=shader.vertexShader.replace('#include <beginnormal_vertex>',`#include <beginnormal_vertex>
@@ -315,6 +343,8 @@ export function signatures(material,held=false){
       float leafStack=position.x;
       vLeaf=vec4(paperPhase.y,leafStack,gatherings,uv.x);
       vCut=paperPhase.xw;
+      vPair61=paperContact61;
+      vCase61=vec3(paperSpec.x,.006+(2.-uv.y)*paperSpec.z,paperSpec.y+.01);
       vec2 pathUV=vec2(dot(uv,vec2(paperSpec.y,trim.y))/.12,leafStack*trim.x/.064)+paperPhase.xy;
       pathUV.x+=fract(trim.y*5.178);
       #ifdef USE_MAP
@@ -335,22 +365,55 @@ export function signatures(material,held=false){
       float foldTravel=leafX*vLeaf.z;
       float footprint=fwidth(foldTravel);
       float foldStrength=1.-smoothstep(.125,.5,footprint);
-      float halfStep=min(.22,.5*footprint);
       float pathOffset=6.283185*vLeaf.x;
+      float path61=0.;
       #ifdef USE_MAP
-        pathOffset+=vMapUv.x*.97;
+        path61=vMapUv.x;
+        pathOffset+=path61*.97;
       #endif
       float driftCut=sin(3.097*foldTravel+pathOffset);
-      float gathering=abs(fract(foldTravel+.075*driftCut+.5)-.5);
-      float crease=(1.-smoothstep(.008,.092+halfStep,gathering))*foldStrength*.14/(.14+halfStep);
+      float pocket61=foldTravel+.075*driftCut;
+      float span61=max(.76*footprint,fwidth(pocket61));
+      // The measured section crease tapers from .008 to .092 of a section.
+      // Its mean width is .100. Resolve the four leading cosine components
+      // independently, so their higher harmonics cannot shimmer at a turn.
+      vec4 beats61=vec4(1.,2.,3.,4.);
+      vec4 band61=1.-smoothstep(vec4(.235),vec4(.475),span61*beats61);
+      vec4 walls61=vec4(.195360,.181938,.161157,.135157)*band61;
+      float phase61=6.283185*pocket61;
+      float c61=cos(phase61);
+      float c261=2.*c61*c61-1.;
+      vec4 ridge61=vec4(c61,c261,c61*(2.*c261-1.),2.*c261*c261-1.);
+      float fine61=1.-smoothstep(.022,.074,span61);
+      float gather61=abs(fract(pocket61+.5)-.5);
+      float uncut61=1.-smoothstep(.008,.092,gather61);
+      float crease=mix(.100*foldStrength+dot(ridge61,walls61),uncut61,fine61);
       float swell=cos(6.283185*foldTravel)*foldStrength;
       float leafTravel=leafX*vCut.y+.185*sin(4.71239*foldTravel+vCut.x*6.283185);
-      float fibres=1.-smoothstep(.11,.48,fwidth(leafTravel));
+      float run61=max(fwidth(leafTravel),.92*fwidth(leafX)*vCut.y);
+      float fibres=1.-smoothstep(.11,.48,run61);
       float fineCut=cos(6.283185*leafTravel)*fibres;
       float layers=.228218*leafTravel+.21327*sin(1.74*foldTravel+pathOffset)+.42813*driftCut;
-      float edgeClarity=1.-smoothstep(.095,.43,max(fwidth(leafTravel)*.228218,fwidth(layers)));
-      float leafLight=.5+.5*cos(6.283185*layers);
-      float bundles=(leafLight*leafLight-.375)*edgeClarity;
+      float layerWidth61=max(run61*.228218,fwidth(layers));
+      float edgeClarity=1.-smoothstep(.095,.43,layerWidth61);
+      float edgeSecond61=1.-smoothstep(.095,.43,2.*layerWidth61);
+      float leafLight=cos(6.283185*layers);
+      float bundles=.5*leafLight*edgeClarity+.125*(2.*leafLight*leafLight-1.)*edgeSecond61;
+      // A blade through a sewn or glued block compresses packets of leaves.
+      // The two irregular heights come from the same cut as the mesh. Follow
+      // their run over the head and tail, without restarting at a corner.
+      float blade61=3.91*foldTravel+6.28*vCut.x;
+      float tooth61=7.54*foldTravel+8.*vLeaf.x;
+      float stress61=.59*sin(blade61)+.41*sin(tooth61);
+      float pull61=sin(13.7*path61+1.31*foldTravel+pathOffset);
+      float packet61=foldTravel+.027*leafTravel+.69*(.189*stress61+.136*driftCut+.093*pull61);
+      float packetSpan61=max(.90*(.027*run61+footprint),fwidth(packet61));
+      float clarity61=1.-smoothstep(.277,.47,packetSpan61);
+      float packetBand61=6.283185*packet61;
+      float crush61=clarity61*(.042+.012*pull61);
+      float landing61=(1.-smoothstep(.18,.47,1.22*footprint));
+      float swellDye61=.026*stress61*landing61;
+      float compression61=crush61*cos(packetBand61)+swellDye61;
       float fibreVariation=clamp((diffuseColor.g-.730)*4.,-.39,.39);
       float contact=smoothstep(.39,.50,abs(vLeaf.y));
       float topDust=smoothstep(.9968,1.,vLeaf.w)*(.35+.65*vLeaf.x);
@@ -358,17 +421,77 @@ export function signatures(material,held=false){
       float leafBody=sin(2.31*foldTravel+5.*vCut.x)*(1.-smoothstep(.27,1.,footprint));
       diffuseColor.rgb*=mix(vec3(1.012,1.,.981),vec3(.926,.814,.675),faded);
       diffuseColor.rgb*=1.-vec3(.038,.067,.102)*topDust;
-      diffuseColor.rgb*=1.-.124*crease-.021*swell-.26*contact-.088*fineCut+.018*leafBody;
+      diffuseColor.rgb*=1.-.124*crease-.021*swell-.26*contact-.088*fineCut+.018*leafBody-compression61;
       diffuseColor.rgb*=1.-.178*bundles*(1.+.80*fibreVariation)+.26*fibreVariation*foldStrength;`);
     shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
       #ifdef USE_NORMALMAP_TANGENTSPACE
         // The paper texture's second tangent follows the thickness axis.
-        float foldSlope=sin(6.283185*foldTravel)*foldStrength*${held?'.018':'.118'};
         float cutSlope=.063*sin(6.283185*leafTravel)*fibres+.038*sin(6.283185*layers)*edgeClarity;
+        // Half-wave heights of 138–170 micrometres. The held triangulation
+        // supplies most of that slope. Add its unresolved part and the
+        // smaller crease relief to the paper's thickness tangent.
+        float pitch61=.00213+.00132*vLeaf.x;
+        float peak61=(.000138+.000032*vLeaf.x)*3.141593/pitch61;
+        float roll61=mix(1.,.83,smoothstep(.489,.499,abs(vLeaf.w-.5)));
+        float foldSlope=sin(6.283185*foldTravel)*foldStrength*peak61*roll61*${held?'.17':'.91'};
+        vec4 slopes61=sin(phase61)*vec4(1.,2.*c61,2.*c261+1.,4.*c61*c261);
+        float furrow61=(.0001332/pitch61)*dot(walls61*beats61,slopes61);
+        cutSlope+=furrow61+.72*crush61*sin(packetBand61);
         normal=normalize(normal-tbn[1]*(foldSlope+cutSlope));
       #endif`);
+    if(!held)shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
+      // Only the exposed head and the folded radius beside it receive the
+      // underside of the shelf. The wire and the title itself are separate.
+      float head61=smoothstep(.99660,.99995,vLeaf.w);
+      if(head61>.0001){
+        float base61=abs(vBookLight.w);
+        vec3 at61=vBookPoint.xyz;
+        if(base61>.05){
+          // Original measured courses. The southern bookcase under the
+          // picture light is deeper than the cases along the gallery.
+          bool west61=vBookLight.w>0.;
+          bool tall61=!west61&&at61.x>4.0;
+          float course61=base61>2.94&&base61<3.05?.425:
+                       base61>2.55&&base61<2.65?.365:.355;
+          if(tall61)course61=base61>5.4?.335:base61>4.45?.365:.385;
+          float nose61=west61?.369:tall61?(base61>5.4?.442:.427):.360;
+          float inset61=max(.0,nose61-(west61?at61.x:-at61.z));
+          float room61=max(.003,course61-(at61.y-base61));
+          // Normalized projected solid angle of a horizontal receiver below
+          // an overhang. The diffuse component from the walnut survives even
+          // when the sky and the upper part of the opening disappear.
+          float arc61=1.-inset61*inversesqrt(inset61*inset61+room61*room61);
+          float pass61=.112+.654*arc61/(arc61+.165);
+          // The upper books face the ceiling and the lower south case
+          // receives the open upper windows across the room.
+          float loft61=smoothstep(3.14,3.51,base61);
+          pass61*=mix(west61?1.:1.24,west61?.83:.766,loft61);
+          // Contact is reissued on pickup. A lower neighbouring board or one
+          // set back beyond this part of the cut leaves the side unobstructed.
+          vec2 height61=max(vec2(0.),(vPair61.xz-1.)*vCase61.z+.005);
+          vec2 reach61=vec2(vCase61.y)+vPair61.yw;
+          vec2 lateral61=.0025+vCase61.x*vec2(.5-vLeaf.y,.5+vLeaf.y);
+          vec2 wall61=height61*inversesqrt(lateral61*lateral61+height61*height61);
+          wall61*=smoothstep(vec2(-.003),vec2(.019),reach61);
+          // On the west wall, north is the negative stacking direction.
+          // On the south wall the positive end faces the east windows.
+          vec2 bias61=west61?vec2(.22,.78):vec2(.78,.22);
+          float shade61=dot(wall61,mix(bias61,vec2(.5),.67*bindingHour));
+          float hollow61=wall61.x*wall61.y;
+          pass61*=1.055-.214*shade61-.235*hollow61;
+          diffuseColor.rgb*=mix(vec3(1.),vec3(1.016,1.,.977)*pass61,head61);
+        }else{
+          // Seven horizontal desk books. Their heads face away from the
+          // shaded writing light. The page edge picks up a warm desk return.
+          vec3 aim61=normalize(vec3(4.73,1.282,-4.12)-at61);
+          vec3 face61=inverseTransformDirection(normal,viewMatrix);
+          float turned61=1.-smoothstep(-.568,-.069,dot(face61,aim61));
+          vec3 bounce61=mix(vec3(.574,.455,.372),vec3(.435,.335,.228),bindingHour);
+          diffuseColor.rgb*=mix(vec3(1.),bounce61,head61*turned61);
+        }
+      }`);
   };
-  material.customProgramCacheKey=()=>held?'gatherings-held-37':'gatherings-shelf-37';
+  material.customProgramCacheKey=()=>held?'gatherings-held-61-gather':'gatherings-shelf-61-gather';
   return material;
 }
 

@@ -759,6 +759,50 @@ vec3 plankLight(vec3 c,vec3 direct,float depth){
  uniform mat4 reproject;
  uniform vec3 history;
  uniform vec2 previousJitter;
+ uniform vec3 crystal61;
+ const float limit61=0.06500;
+ // One ray sees the same mountainside on a turn. Keep the moving flake
+ // on this exposure and remove its prior contribution from the background.
+ // A walk, near edge, opaque flake or unregistered tap starts fresh.
+ bool backing61(inout vec4 prior61,float current61,vec2 uv61,float previous61,float depth61){
+  bool canRead61=true;
+  if(length((at-uv61)/px)>26.)return false;
+  ivec2 dimensions61=textureSize(previousMap,0);
+  vec2 cell61=(uv61+previousJitter)*vec2(dimensions61)-.5;
+  ivec2 base61=ivec2(floor(cell61));
+  if(any(lessThan(base61,ivec2(0)))||any(greaterThanEqual(base61+ivec2(1),dimensions61)))return false;
+  vec2 t61=fract(cell61);
+  vec3 v61=worldAxes*unproject(at,depth61)/previous61;
+  vec3 clear61=vec3(0.);
+  float total61=0.;
+  bool priorSnow61=false;
+  for(int i61=0;i61<4;i61++){
+   ivec2 offset61=ivec2(i61%2,i61/2);
+   vec2 weights61=mix(1.-t61,t61,vec2(offset61));
+   float share61=weights61.x*weights61.y;
+   if(share61<.00004)continue;
+   ivec2 tap61=base61+offset61;
+   vec4 sample61=texelFetch(previousMap,tap61,0);
+   if(sample61.a<0.){
+    float amount61=-16.*sample61.a;
+    if(!canRead61||amount61>limit61+.0001)return false;
+    vec2 r61=(vec2(tap61)+.5)/vec2(dimensions61)-previousJitter-.5;
+    vec3 snow61=crystal61*(1.-.355*dot(r61,r61));
+    sample61.rgb=max(vec3(0.),sample61.rgb-snow61*amount61)/(1.-amount61);
+    priorSnow61=true;
+   }else{
+    if(sample61.a<2.5)return false;
+    vec3 world61=worldEye+v61*sample61.a;
+    if(world61.z>=-8.47&&world61.z<=2.89&&world61.x>=-.13&&world61.x<=9.08)return false;
+   }
+   clear61+=sample61.rgb*share61;total61+=share61;
+  }
+  if(total61<.999)return false;
+  prior61.rgb=mix(clear61/total61,crystal61*(1.-.355*dot(at-.5,at-.5)),current61);
+  if(priorSnow61)prior61.a=previous61;
+  return true;
+ }
+
  // On a translated view a sill can still cover the central sample
  // even while the four neighbouring rays straddle the snow outside.
  // Estimate the silhouette's coverage on the previous depth lattice.
@@ -826,10 +870,11 @@ vec3 plankLight(vec3 c,vec3 direct,float depth){
   return clamp(c+axis*(.64*trust*lift),vec3(0.),vec3(48.));
  }
  // Reproject a static world point into the preceding jittered view.
- // The fourth channel carries its own linear depth, or zero for moving
- // coverage. A newly exposed face cannot borrow a foreground colour.
- vec3 historyResolve(vec3 c,vec4 frame,float z,bool woodland,vec4 diagLow48,vec3 diagHigh48){
-  if(history.x<=0.||frame.a<.995)return c;
+ // The fourth channel carries linear depth on stationary surfaces.
+ // Moving coverage is nonpositive. A negative value identifies the
+ // recoverable weak snow term, never an accepted geometric depth.
+ vec3 historyResolve(vec3 c,vec4 frame,float z,bool woodland,vec4 diagLow48,vec3 diagHigh48,float veil61){
+  if(history.x<=0.||(frame.a<.995&&veil61<=0.))return c;
   vec4 prev=reproject*vec4(unproject(at,z),1.);
   if(prev.w<plane.x)return c;
   vec2 uv=.5+.5*prev.xy/prev.w;
@@ -843,6 +888,10 @@ vec3 plankLight(vec3 c,vec3 direct,float depth){
    if(any(lessThan(min(priorCell48,1.-priorCell48),half48)))return c;
   }
   vec4 past=textureLod(previousMap,uv+previousJitter,0.);
+  if(veil61>0.||past.a<0.){
+   if(history.x<.9999||history.y<.5||!woodland||z<2.5||prev.w<2.5)return c;
+   if(!backing61(past,veil61,uv,prev.w,z))return c;
+  }
   float dz=abs(prev.w-past.a);
   float threshold=.0016+.006*prev.w;
   if(past.a<.01)return c;
@@ -1241,6 +1290,7 @@ void main(){
   vec3 outdoors=worldEye+worldAxes*vec3((2.*at-1.+shift)*lens,-1.)*z;
   bool woodland=outdoors.z< -8.47||outdoors.z>2.89||outdoors.x>9.08||outdoors.x<-.13;
   #ifdef MOVING
+   float opacity61=0.;
    vec4 diagLow48=vec4(0.);
    vec3 diagHigh48=vec3(0.);
   #endif
@@ -1286,25 +1336,39 @@ void main(){
     weight=mix(weight,.944,max(outlier*amount,0.));
     // The opposite tips of two needles can land in the middle of
     // four diagonal samples. Include a very small axial contribution.
-    vec3 axial=.25*(textureLod(lightMap,at+vec2(px.x,0.),0.).rgb+
-     textureLod(lightMap,at-vec2(px.x,0.),0.).rgb+
-     textureLod(lightMap,at+vec2(0.,px.y),0.).rgb+
-     textureLod(lightMap,at-vec2(0.,px.y),0.).rgb);
-    shoulder=mix(shoulder,axial,.31*amount);
+    vec4 axial=.25*(textureLod(lightMap,at+vec2(px.x,0.),0.)+
+     textureLod(lightMap,at-vec2(px.x,0.),0.)+
+     textureLod(lightMap,at+vec2(0.,px.y),0.)+
+     textureLod(lightMap,at-vec2(0.,px.y),0.));
+    shoulder=mix(shoulder,axial.rgb,.31*amount);
    #endif
    float exposure=.42+dot(c,tones);
    float backdrop=.42+dot(shoulder,tones);
-   c=mix(c,shoulder,weight*exposure/mix(backdrop,exposure,weight));
+   float fraction61=weight*exposure/mix(backdrop,exposure,weight);
+   #ifdef MOVING
+    // Use the existing optical footprint. A moving crystal has a
+    // central, four diagonal and four axial contributions to the ray.
+    if(frame.a<.995&&frame.a>1.-limit61&&diagLow48.a>.86&&z>=2.5&&history.y>.5&&history.x>=.9999){
+     float centre61=.25*(diag0.a+diag1.a+diag2.a+diag3.a);
+     float moving61=1.-mix(frame.a,mix(centre61,axial.a,.31*amount),fraction61);
+     if(moving61>.00075&&moving61<limit61)opacity61=moving61;
+    }
+   #endif
+   c=mix(c,shoulder,fraction61);
   }
  #endif
  float lum=dot(c,vec3(.2126,.7152,.0722));
- c*=mix(visible/total,1.,smoothstep(.51,1.28,lum));
+ float shade61=mix(visible/total,1.,smoothstep(.51,1.28,lum));
+ c*=shade61;
  c+=texture2D(bloomMap,at).rgb*.099;
  // Smooth optical falloff. Never darken the separate inspection view.
  vec2 r=at-.5;c*=1.-.355*dot(r,r);
  #ifdef MOVING
   c=clamp(c,vec3(0.),vec3(48.));
-  gl_FragColor=vec4(historyResolve(c,frame,z,woodland,diagLow48,diagHigh48),frame.a<.995?0.:z);
+  if(shade61<.84)opacity61=0.;
+  opacity61*=shade61;
+  float tag61=frame.a<.995?-.0625*opacity61:z;
+  gl_FragColor=vec4(historyResolve(c,frame,z,woodland,diagLow48,diagHigh48,opacity61),tag61);
  #elif defined(STORED)
   // Compress linear values into four small sample buffers. Keep the
   // highlight range for the common tone mapper after reconstruction.
@@ -1473,7 +1537,7 @@ export function createOptics(renderer){
   scale=next;
   quality=low?0:lean?1:moving?Math.max(1,tier-1):tier;
   const draw=scale===1?(sharp??=pipeline(renderer,1,!lean,!low,motion,stop)):(travelling??=pipeline(renderer,walkScale,false,!low,motion,stop));
-  samples=draw(scene,camera,!moving&&!lean,restart||samples===0,quality,weight,samePose53);
+  samples=draw(scene,camera,!moving&&!lean,restart||samples===0,quality,weight,samePose53,dusk);
  }};
 }
 function pipeline(renderer,scale,refine,traceable,motion,stop){
@@ -1508,7 +1572,7 @@ function pipeline(renderer,scale,refine,traceable,motion,stop){
  const finish=!motion&&pass((traceable?'#define TRACING\n':'')+develop,expose,true);
  const record=refine&&pass('#define TRACING\n#define STORED\n'+develop,expose);
  const previousClip=new THREE.Matrix4(),reproject=new THREE.Matrix4(),history=new THREE.Vector3();
- const follow=motion&&pass('#define TRACING\n#define MOVING\n'+develop,{...expose,previousMap:null,reproject,history,exposureShift:pair(),previousJitter:pair()});
+ const follow=motion&&pass('#define TRACING\n#define MOVING\n'+develop,{...expose,previousMap:null,crystal61:new THREE.Vector3(),reproject,history,exposureShift:pair(),previousJitter:pair()});
  const show=motion&&pass(present,{image:null,px,jitterUV:pair(),crisp:scale<1?.105:0},true);
  const plates=refine?offsets.map(()=>buffer({type:THREE.UnsignedByteType,minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter})):[];
  const mix=refine&&pass(reconstruct,{a:null,b:null,c:null,d:null,count:4,walking:null,walkJitter:stop.shift,linger:0,
@@ -1550,7 +1614,7 @@ function pipeline(renderer,scale,refine,traceable,motion,stop){
   across.set(1.38*scale/bloom.width,0);up.set(0,1.38*scale/bloom.height);
  }
  renderer.info.autoReset=false;
- return (scene,camera,still,restart,detail,weight,samePose53)=>{
+ return (scene,camera,still,restart,detail,weight,samePose53,dusk61=0)=>{
   resize();plane.set(camera.near,camera.far);
   const p=camera.projectionMatrix.elements;
   lens.set(1/p[0],1/p[5]);
@@ -1576,6 +1640,8 @@ function pipeline(renderer,scale,refine,traceable,motion,stop){
    // shift. Test once per frame in double precision, before GLSL.
    const projected=reproject.elements;
    history.y=Math.max(Math.abs(projected[12]),Math.abs(projected[13]),Math.abs(projected[15]))<1e-7?1:0;
+   // Match the linear albedo used by the snowfall material.
+   follow.uniforms.crystal61.value.set(1.14-.911*dusk61,1.28-.933*dusk61,1.46-.922*dusk61);
    follow.uniforms.previousJitter.value.copy(follow.uniforms.exposureShift.value);
    follow.uniforms.exposureShift.value.set(.5*(p[8]-x),.5*(p[9]-y));
   }else valid=false;

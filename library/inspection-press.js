@@ -5,7 +5,7 @@ import { stampLight } from './book-light.js';
 import * as THREE from 'three';
 import { paintBookBack, createShelfPaperMaterial } from './book-finish.js';
 import { enrich, grain, nativeFold, foldReturns, roundedCase, handDetails, nativeCordMaterial, cordDye, threadPitch, threadStock, liningDepth, jacketGeometry, cutLeaves, wrap, shelfLight, handLight } from './binding-tools.js';
-import { stock, finishRoughness, signatures, detailTile } from './shelf-press.js';
+import { stock, finishRoughness, signatures, detailTile, jacketPreview61 } from './shelf-press.js';
 
 const loader=new THREE.TextureLoader();
 let leafTemplate;
@@ -140,6 +140,29 @@ function blankReverse(canvas,id,color,aspect){
   const ctx=canvas.getContext('2d');ctx.fillStyle=color;ctx.fillRect(0,0,canvas.width,canvas.height);
   canvas.dataset.bookId=id;canvas.dataset.descriptionWords='0';canvas.dataset.bodyFont='0';
 }
+// One filtered lookup of the original jacket. A mild positive-weight
+// interpolation only when magnifying. Texel centres and the original mip
+// gradients stay fixed. Turn it off at oblique or extreme enlargements.
+function underGlass61(mat){
+  const prior=mat.onBeforeCompile,key=mat.customProgramCacheKey();
+  const source=THREE.ShaderChunk.map_fragment;
+  if(!source.includes('texture2D( map, vMapUv )'))return;
+  const sample=source.replace('vec4 sampledDiffuseColor = texture2D( map, vMapUv );',`
+    vec2 extent61=vec2(textureSize(map,0));
+    vec2 dx61=dFdx(vMapUv),dy61=dFdy(vMapUv);
+    vec2 a61=dx61*extent61,b61=dy61*extent61;
+    float x61=dot(a61,a61),y61=dot(b61,b61),z61=dot(a61,b61);
+    vec2 eig61=vec2(.5*(x61+y61),length(vec2(.5*(x61-y61),z61)));
+    float gate61=(1.-smoothstep(.24,.71,eig61.x+eig61.y))*smoothstep(.038,.135,eig61.x-eig61.y);
+    vec2 f61=fract(vMapUv*extent61-.5);
+    vec2 shift61=(smoothstep(vec2(0.),vec2(1.),f61)-f61)*(.32*gate61);
+    vec4 sampledDiffuseColor=textureGrad(map,vMapUv+shift61/extent61,dx61,dy61);`);
+  mat.onBeforeCompile=(shader,renderer)=>{
+    prior.call(mat,shader,renderer);
+    shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',sample);
+  };
+  mat.customProgramCacheKey=()=>key+'-retained61';
+}
 export function heldBook(book,slot){
   const id=book.id,print=stock(id),{color,finish}=print;
   const h=slot?.height||.27,w=slot?.width||.052,d=slot?.depth||.18;
@@ -205,6 +228,7 @@ export function heldBook(book,slot){
     const coat=mark?roughness:front?Math.min(.723,roughness+.047):.8;
     const mat=enrich(material({...surface,roughness:coat,map,
       polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1}),{held:copy,side:front?1:-1});
+    if(front&&book.cover&&!mark)underGlass61(mat);
     const face=jacketGeometry(true,d,h,board);
     if(!front){
       face.rotateZ(Math.PI);
@@ -218,11 +242,21 @@ export function heldBook(book,slot){
     o.userData.illustrativeStamp=mark;return o;
   }
   if(book.cover){
+    // Keep the visible shelf print in place through a slow or failed decode.
+    // Only the new tile belongs to this book. The shared sheet keeps serving
+    // its shelf. The original pixels replace the preview without a reprint.
+    const preview61=jacketPreview61(book);
+    const face61=preview61?plate(true,canvasTexture(preview61),d,h):null;
     jobs.push(loader.loadAsync(book.cover).then(t=>{
       if(disposed){t.dispose();return;}
       t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=8;
       const aspect=t.image.width/t.image.height,H=Math.min(h,d/aspect);
-      plate(true,t,H*aspect,H);
+      if(!face61){plate(true,t,H*aspect,H);return;}
+      const map=face61.material.map;
+      map.repeat.set(d/(H*aspect),h/H);
+      map.offset.set(.5-.5*map.repeat.x,.5-.5*map.repeat.y);
+      installPrint(map,t.image);
+      t.dispose();
     }));
   }else if(print.fore>=0){
     const t=canvasTexture(swatch(color));plate(true,t,d,h,true);titlePlate('covers',print.fore,t);
