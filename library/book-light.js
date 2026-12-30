@@ -2,7 +2,22 @@
 // stays below the colour and tone-mapping stages of the standard material.
 import * as THREE from 'three';
 import { deskShadow } from './desk-shadow.js';
-import { BOOK_BOUNCE } from './book-bounce.js';
+import { BOOK_BOUNCE, BOOK_INCIDENCE } from './book-bounce.js';
+import { reflectedLight } from './probe.js';
+
+const rows=new Map(Object.keys(BOOK_BOUNCE).map((id,i)=>[id,i]));
+const bytes=Uint8Array.from(atob(BOOK_INCIDENCE),c=>c.charCodeAt(0));
+const field=new THREE.DataTexture(bytes,7,rows.size);
+field.minFilter=field.magFilter=THREE.LinearFilter;
+field.needsUpdate=true;
+const roomRadiance={value:null},ready={value:false};
+let flame={value:1};
+// Reuse the room's filtered panorama array and its hearth oscillator. The
+// book renderer never starts a second image load, even during inspection.
+export function connectBookLight(map,pulse){
+  roomRadiance.value=map;ready.value=!!map;
+  if(pulse)flame=pulse;
+}
 
 const orientation={value:new THREE.Matrix3()};
 const reach={value:new THREE.Vector3(4,1.35,-3.2)};
@@ -24,9 +39,13 @@ export function stampLight(g,records,items){
     const s=record.s||(items?items[record.index]:record);
     const [r,b,c,x,y,z,f]=BOOK_BOUNCE[s.bookId]||[0,0,0,0,0,0,0];
     const bottom=s.access==='desk'?0:(s.wall==='South'?-1:1)*(s.p[1]-s.height*.5);
+    // All sixteen vertex inputs are already allocated on the room spine.
+    // Put the field row in the integer bits, with the low-amplitude hearth
+    // transport in the fractional bits. Decode before interpolation.
+    const rayAddress=(rows.get(s.bookId)??0)+64*f;
     const start=merged?record.base:i,n=merged?record.count:1;
     for(let j=start;j<start+n;j++){
-      sky.setXYZW(j,r,b,c,f);warm.setXYZW(j,x,y,z,bottom);
+      sky.setXYZW(j,r,b,c,rayAddress);warm.setXYZW(j,x,y,z,bottom);
     }
   });
   g.setAttribute('bookSky',sky);g.setAttribute('bookLamp',warm);
@@ -34,7 +53,7 @@ export function stampLight(g,records,items){
 
 const desk=deskShadow();
 const optics=`
-uniform float bindingHour;
+uniform float bindingHour,bookPulse;
 // Trace a specular direction through the two glazed walls. Broaden both
 // the aperture and its woodwork with the footprint of the GGX lobe.
 float bookGlass(vec3 p,vec3 ray,float alpha){
@@ -66,104 +85,211 @@ vec2 bookShade(vec3 d,vec3 n,vec3 ray,float alpha,float radius){
   float miss=max(0.,d2-projected*projected);
   float profile=1./(1.+miss/(span*span));
   float lobe=profile*profile*radius*radius/(span*span);
-  float cosine=max(0.,dot(d,n)*inv);
-  return vec2(cosine/(.088+d2),lobe*smoothstep(-.12,.12,cosine));
+  float cosine=dot(d,n)*inv;
+  return vec2(max(0.,cosine)/(.088+d2),lobe*smoothstep(-.12,.12,cosine));
 }
+`;
+
+// The broad emitter is blocked at the shelf lips. Its reflection can also
+// disappear behind a taller neighbour if the neighbouring case projects
+// beyond this one. Angles here are evaluated from the actual folding.
+const sideMask=`
+  if(abs(bindingSide)<.5){
+    float lateral=west?axis.z:axis.x;
+    float front=max(.02,outward);
+    vec2 sideRay=vec2(lateral,-lateral);
+    vec2 separation=vec2(unrolled.x,1.-unrolled.x)*vBindingSize.z;
+    vec2 overlap=max(vBindingContact.yw,vec2(0.));
+    vec2 overhang=(vBindingContact.xz-unrolled.y)*abs(vBindingSize.w);
+    vec2 span=.00082+(.12+.65*alpha)*(separation+overlap);
+    vec2 sideEntry=smoothstep(-span,span,overlap*sideRay-separation*front);
+    vec2 below=smoothstep(-span,span,overhang*max(sideRay,.002)-axis.y*separation);
+    vec2 blocked=sideEntry*below*smoothstep(.0003,.003,overlap)*smoothstep(.0,.13,sideRay);
+    lip*=1.-.86*max(blocked.x,blocked.y);
+  }
+`;
+
+// A finite reflection of each of the three brass shelf lights. Reflection
+// broadening is set by the binding roughness and distance to the light.
+const shelfLightCode=`
+vec2 stripBinding(vec3 d,vec3 n,vec3 axis,float alpha){
+  d.z-=clamp(d.z,-.088,.088);
+  float r2=dot(d,d);
+  float beam=smoothstep(-.014,.064,d.y)/(1.+29.*r2);
+  float cosine=dot(d,n)*inversesqrt(.0001+r2);
+  float edge=max(0.,dot(d,axis));
+  float miss=max(0.,r2-edge*edge);
+  float radius=.021+edge*alpha*.76;
+  float lobe=1./(1.+miss/(radius*radius));
+  return beam*vec2(.19+.81*max(0.,cosine),lobe*lobe*smoothstep(-.06,.12,cosine));
+}
+uniform sampler2D bindingDirect;
 `;
 
 export function finishLighting(shader,hour,held,pressed){
   shader.uniforms.bindingHour=hour;
-  const varying='varying vec3 vBookPoint; varying vec4 vBookLight;\n';
+  shader.uniforms.bookPulse=flame;
+  const varying='varying vec4 vBookPoint; varying vec4 vBookLight;\n';
   if(held){
     shader.uniforms.bindingRoom=orientation;
     shader.uniforms.bindingReach=reach;
   }else{
+    shader.uniforms.bindingDirect={value:field};
     Object.assign(shader.uniforms,desk.uniforms);
-    shader.vertexShader=varying+'attribute vec4 bookSky,bookLamp;\n'+shader.vertexShader;
+    shader.vertexShader=varying+'attribute vec4 bookSky,bookLamp; uniform float bookPulse;\n'+shader.vertexShader;
     shader.vertexShader=shader.vertexShader.replace('#include <project_vertex>',`
-      vBookPoint=shelfPoint;
-      vec3 bookFlux=bookSky.rgb*(1.-.84*bindingHour)+bookLamp.rgb*(.825+.53*bindingHour)
-         +bookSky.w*vec3(1.,.19,.028)*(1.+.38*bindingHour);
+      vBookPoint=vec4(shelfPoint,(floor(bookSky.w)+.5)/${rows.size}.);
+      vec3 bookFlux=bookSky.rgb*mix(vec3(1.),vec3(.0975,.114,.158),bindingHour)
+         +bookLamp.rgb*(.825+.53*bindingHour)
+         +fract(bookSky.w)*(1./64.)*vec3(1.,.19,.028)*(1.+.38*bindingHour)*max(.25,1.+2.65*(bookPulse-1.));
       vBookLight=vec4(bookFlux,bookLamp.w);
       #include <project_vertex>`);
   }
-  shader.fragmentShader=(held?'uniform mat3 bindingRoom; uniform vec3 bindingReach;\n':varying+desk.glsl)+optics+shader.fragmentShader;
+  const probe=pressed?'uniform highp sampler2DArray reflectionMap; uniform bool bookProbes;\n'+
+    reflectedLight.replace(/\bvP\b/g,held?'bindingReach':'vBookPoint.xyz').replace(/\bdusk\b/g,'bindingHour'):'';
+  if(pressed){
+    shader.uniforms.reflectionMap=roomRadiance;
+    shader.uniforms.bookProbes=ready;
+  }
+  shader.fragmentShader=(held?'uniform mat3 bindingRoom; uniform vec3 bindingReach;\n':varying+desk.glsl+shelfLightCode)+optics+probe+'\n'+shader.fragmentShader;
   shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
   {
     ${held?`
       vec3 loc=bindingReach;
       vec3 viewRay=bindingRoom*normalize(vViewPosition);
       vec3 bookN=normalize(bindingRoom*normal);`:`
-      vec3 loc=vBookPoint;
+      vec3 loc=vBookPoint.xyz;
       vec3 viewRay=normalize(cameraPosition-loc);
       vec3 bookN=inverseTransformDirection(normal,viewMatrix);`}
-    vec3 reflected=reflect(-viewRay,bookN);
+    vec3 axis=reflect(-viewRay,bookN);
     float visibility=${pressed?'max(.16,1.-occlusion-.8*joint)':'1.'};
     float alpha=material.roughness*material.roughness;
     float daylightGain=1.-.85*bindingHour;
     float lamps=.825+.53*bindingHour;
+    float flicker=max(.25,1.+2.65*(bookPulse-1.));
     vec3 tungsten=vec3(1.,.564,.278);
-    float roomWindow=bookGlass(loc,reflected,alpha);
+    float roomWindow=bookGlass(loc,axis,alpha);
     vec4 transmission=vec4(1.);
     float lip=1.;
     vec3 gain=vec3(0.);
-    float ember=0.;
+    vec3 envelope=vec3(1.);
+    float wash=0.,ember=0.;
+    bool stacked=false;
     ${held?`
-      // The reader has a dedicated soft key for legibility. The surrounding
-      // sources still change with the visitor's position, view and time.
+      // A soft inspection key keeps both the front and reverse legible.
       outgoingLight*=mix(vec3(.98,.982,.995),vec3(1.,.953,.886),bindingHour);`:`
-      if(abs(vBookLight.w)<.05){
-        transmission=deskBookVisibility(loc);
+      stacked=abs(vBookLight.w)<.05;
+      if(stacked){
+        transmission=deskBookVisibility(loc,axis,alpha,lip);
+        // Warm reflected light from the writing surface under its lamp.
+        vec2 pool=loc.xz-vec2(4.47,-4.28);
+        envelope+=vec3(.216,.277,.264)*(1.-smoothstep(.015,.685,dot(pool,pool)));
         float skyMask=1.-(1.-transmission.y)*mix(.54,.16,bindingHour);
         outgoingLight*=.86*skyMask*transmission.x;
         gain=.74*vBookLight.rgb;
       }else{
-        // A ray to a lamp or a pane must first clear the shelf above and
-        // below. Matte surfaces see a softer rim than polished tooling.
         bool west=vBookLight.w>0.;
         float base=abs(vBookLight.w);
         float rise=loc.y-base;
         float shelfHeight=base>2.9&&base<3.1?.425:.355;
         float recess=clamp(.36-(west?loc.x:-loc.z),0.,.29);
-        float outward=west?reflected.x:-reflected.z;
+        float outward=west?axis.x:-axis.z;
         float travel=recess/max(.002,outward);
-        float clearance=rise+travel*reflected.y;
+        float clearance=rise+travel*axis.y;
         float soft=.004+travel*(.04+.63*alpha);
         lip=smoothstep(-soft,soft,min(clearance,shelfHeight-clearance))*smoothstep(-.15,.13,outward);
+        ${pressed?sideMask:''}
         float reveal=1.-smoothstep(.022,.218,recess);
         float cap=smoothstep(.0,.13,shelfHeight-rise-.38*recess);
         float headLight=.86+.14*cap;
         float toe=1.-smoothstep(.0,.041,rise);
-        outgoingLight*=(.86+.14*reveal)*headLight*(.925-.08*toe);
-        gain=vBookLight.rgb*(.78+.43*toe+.125*max(0.,-bookN.y));
-        gain+=vec3(.016,.0074,.0032)*toe*(1.-.32*bindingHour);
-        // The nearest display lights sit above two south-end runs.
+        float facing=max(0.,west?bookN.x:-bookN.z);
+        // Seven traced points along the spine interpolate in physical metres.
+        // R and G record separate visible sky integrals, B includes traced
+        // warm sources, and A tracks the real fire oscillator independently.
+        float ordinate=clamp((rise-.007)/.052,0.,6.);
+        vec4 direct=texture2D(bindingDirect,vec2((ordinate+.5)/7.,vBookPoint.w))*vec4(1.10,.32,.36,.07);
+        float sidelight=west?-bookN.z:bookN.x;
+        float sunlight=direct.x+direct.y+.262*sidelight*(west?direct.x:direct.y);
+        float openEnd=smoothstep(.30,.98,sunlight);
+        vec3 skylight=mix(vec3(.68,.84,1.015),vec3(.045,.096,.191),bindingHour);
+        float diffuseSky=sunlight*(1.-.215*openEnd);
+        float shadow=(.52+.48*reveal)*headLight*(.955-.105*toe);
+        float shoulder=.63+.37*facing;
+        // Preserve a small directional component on rolled corners and paper.
+        // The existing low-order hemisphere alone cannot see shelf overhangs.
+        float baseStrength=mix(.20,.146,bindingHour);
+        outgoingLight*=shadow*baseStrength*vec3(.91,1.,1.17);
+        vec3 daylight=skylight*diffuseSky;
+        vec3 practical=vec3(1.,.69,.415)*direct.b*mix(.64,.51,bindingHour);
+        vec3 fireLight=vec3(1.,.238,.039)*direct.a*flicker*(.76+.56*bindingHour);
+        gain=(daylight+practical+fireLight)*shoulder;
+        gain+=vBookLight.rgb*(1.+.28*toe+.125*max(0.,-bookN.y));
+        // Soft bounce of the illuminated adjacent panel, including underneath
+        // the overhang where a vertical case cannot face its own strip.
         if(west && loc.z> -2.72 && loc.y<2.35){
-          vec3 spot=loc-vec3(.31,1.7515,-.655),golf=loc-vec3(.31,2.141,-1.958);
-          float pool=.046/(1.+6.*dot(spot,spot))+.036/(1.+8.*dot(golf,golf));
-          gain+=tungsten*pool*lamps;
+          vec2 strips=vec2(0.);
+          if(base>1.3&&base<1.5)strips=stripBinding(vec3(.313,1.752,-.655)-loc,bookN,axis,alpha);
+          if(base>1.7&&base<1.9){
+            strips=stripBinding(vec3(.333,2.142,-1.445)-loc,bookN,axis,alpha)
+                 +stripBinding(vec3(.323,2.124,-1.958)-loc,bookN,axis,alpha);
+          }
+          gain+=vec3(1.,.74,.48)*strips.x*.234*lamps;
+          wash=strips.y;
+        }
+        // The wide reading lamp opposite projects onto the lower courses.
+        float sconce=1.-smoothstep(.11,1.52,abs(loc.z+2.905));
+        gain+=vec3(.096,.076,.056)*sconce*(1.-smoothstep(1.85,3.20,loc.y))*mix(1.,.205,bindingHour);
+        gain*=shadow;
+        if(west){
+          // Broad indirect return from the pale chimney and the floor.
+          // The gallery screens the first bay. The opposite pilaster and
+          // the cornice damp the return near the glazed wall and ceiling.
+          float chimney=smoothstep(1.51,2.23,-loc.z)*(1.-smoothstep(6.34,6.99,-loc.z));
+          float gallery=(1.-smoothstep(1.34,1.85,-loc.z))*(1.-smoothstep(2.65,3.42,loc.y));
+          float floorFill=1.-smoothstep(.83,.995,loc.y);
+          float jamb=smoothstep(6.83,8.02,-loc.z);
+          float cornice=smoothstep(4.22,5.49,loc.y);
+          vec3 returnLight=vec3(.31,.254,.218)+vec3(0.,.033,.074)*step(4.,-loc.z);
+          vec3 day=1.+returnLight*chimney*(1.-.83*cornice)+.32*floorFill;
+          day*=(1.-.286*gallery)*(1.-jamb*(.19+.26*cornice));
+          vec3 evening=mix(vec3(.886,1.06,1.097),vec3(.729,.983,1.12),smoothstep(4.,6.,-loc.z));
+          evening*=.845+.275*smoothstep(1.51,2.02,loc.y)-.31*jamb;
+          envelope=mix(day,evening,bindingHour);
         }
         visibility*=.57+.43*min(reveal,headLight);
+        roomWindow*=.38+.62*openEnd;
       }`}
-    vec2 deskLamp=bookShade(vec3(4.73,1.282,-4.12)-loc,bookN,reflected,alpha,.164)*transmission.z;
-    vec2 armchair=bookShade(vec3(3.151,1.110,-3.022)-loc,bookN,reflected,alpha,.137)*transmission.w;
-    vec2 chandelier=bookShade(vec3(4.,4.,-4.)-loc,bookN,reflected,alpha,.41);
+    vec2 deskLamp=bookShade(vec3(4.73,1.282,-4.12)-loc,bookN,axis,alpha,.164)*transmission.z;
+    vec2 armchair=bookShade(vec3(3.151,1.110,-3.022)-loc,bookN,axis,alpha,.137)*transmission.w;
+    vec2 chandelier=bookShade(vec3(4.,4.,-4.)-loc,bookN,axis,alpha,.41);
     float underShade=1.-.74*smoothstep(1.12,1.57,loc.y);
     float bulb=(.105*deskLamp.x+.142*armchair.x)*underShade;
-    gain+=tungsten*lamps*bulb*${held?'.39':'1.'};
+    gain+=tungsten*lamps*bulb*${held?'.39':'(stacked?1.:.17)'};
     if(loc.x<3.2 && loc.y<2.4){
-      vec2 fire=bookShade(vec3(.495,.427,-4.275)-loc,bookN,reflected,alpha,.255);
-      gain+=vec3(1.,.23,.043)*fire.x*.039*lamps;
-      ember=fire.y;
+      vec2 fire=bookShade(vec3(.495,.427,-4.275)-loc,bookN,axis,alpha,.255);
+      gain+=vec3(1.,.23,.043)*fire.x*.029*lamps*flicker;
+      ember=fire.y*flicker;
     }
     float grazing=1.-clamp(dot(bookN,viewRay),0.,1.);
     float polish=clamp((1.-material.roughness)*1.32,0.,.96);
-    vec3 fresnel=mix(material.specularColor,vec3(.205),grazing*grazing*grazing*grazing);
+    vec3 fresnel=mix(material.specularColor,vec3(.246),grazing*grazing*grazing*grazing);
     float bulbs=2.64*deskLamp.y+2.28*armchair.y+1.49*chandelier.y;
-    vec3 spec=vec3(.65,.816,1.)*roomWindow*daylightGain*transmission.y*.68;
-    spec+=(tungsten*bulbs+vec3(1.,.22,.038)*ember)*lamps;
+    vec3 spec=vec3(.65,.816,1.)*roomWindow*daylightGain*transmission.y*.37;
+    spec+=(tungsten*bulbs+vec3(1.,.22,.038)*ember+vec3(2.43,1.93,1.36)*wash)*lamps;
+    ${pressed?`
+      // Restrict measured radiance to the reflecting jacket, type and
+      // tooling. The same world-space direction works in the hand and on
+      // the shelf. Filter by the final subpixel microfacet footprint.
+      float weight=smoothstep(.17,.53,polish)*lip;
+      if(bookProbes&&weight>.001){
+        vec3 radiance=reflected(axis,max(.205,material.roughness));
+        spec+=radiance/(1.+.32*radiance)*weight*(1.32+.58*foil);
+      }`:''}
     outgoingLight+=material.diffuseColor*gain*transmission.x;
     outgoingLight+=spec*fresnel*polish*visibility*transmission.x*lip;
+    outgoingLight*=envelope;
+    if(stacked)outgoingLight*=mix(vec3(1.,1.06,1.13),vec3(.493,.584,.646),bindingHour);
   }
   #include <opaque_fragment>`);
 }

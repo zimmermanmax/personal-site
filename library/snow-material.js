@@ -22,6 +22,13 @@ const atmosphere = /* glsl */`
     return mix(vec3(.94,1.055,1.15)+vec3(.55,.36,.19)*rim,
                vec3(.101,.138,.209)+vec3(.22,.082,.046)*rim,dusk);
   }
+  vec3 throughWindows(vec3 col,vec3 dir,float distanceToTree){
+    float indoors=1.-smoothstep(1.65,4.57,cameraPosition.z);
+    float canopy=smoothstep(4.,15.,distanceToTree)*smoothstep(-.84,-.18,dir.y);
+    vec3 winter=mix(vec3(1.11,1.13,1.15),vec3(.393,.387,.389),canopy);
+    vec3 night=mix(vec3(.225,.272,.389),vec3(.087,.146,.258),canopy);
+    return col*mix(vec3(1.),mix(winter,night,dusk),indoors);
+  }
   vec3 air(vec3 c, vec3 p) {
     vec3 path = p-cameraPosition;
     float dist = length(path);
@@ -29,7 +36,9 @@ const atmosphere = /* glsl */`
     float density = max(0.,dist-2.) * (.0072 + mist*.018);
     float extinction = min(.97, 1. - exp(-density*density));
     vec3 scatter = horizon(path / dist) * mix(.42,.84,extinction);
-    return mix(c,scatter,extinction);
+    float inside=1.-smoothstep(1.65,4.57,cameraPosition.z);
+    scatter*=mix(1.,.37,inside);
+    return throughWindows(mix(c,scatter,extinction),path/max(dist,.001),dist);
   }
   vec3 sky(vec3 dir) {
     float h=max(dir.y,0.);
@@ -62,7 +71,7 @@ export function winterSky(uniforms) {
       varying vec3 vDir;
       void main(){
         vec3 dir=normalize(vDir);
-        gl_FragColor=vec4(sky(dir)*mix(1.,.48,windowLight()),1.);
+        gl_FragColor=vec4(throughWindows(sky(dir),dir,100.)*mix(1.,.48,windowLight()),1.);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`

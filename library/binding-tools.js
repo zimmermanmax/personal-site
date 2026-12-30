@@ -193,6 +193,9 @@ export function enrich(mat,{spine=false,near=false,held=null,side=0}={}){
         float linen=1.-step(.5,abs(coverKind-2.));
         float printed=${tooled?'ink':'0.'};
         float sealed=${tooled?'jacket':'step(.5,bindingSide)*(.34+.66*jacket)'};
+        // Match the pale lettering of the distant strip at the instant
+        // the resolved jacket replaces it, before applying fine relief.
+        ${near?'roughnessFactor-=.12*smoothstep(.40,.82,dot(diffuseColor.rgb,vec3(.213,.715,.072)));':''}
         float polish=.069*sealed+.026*printed+.093*foil;
         roughnessFactor=clamp(roughnessFactor-.062*ink-.21*foil+.085*joint-polish*pressDetail,
           mix(.36,.315,foil),.96);

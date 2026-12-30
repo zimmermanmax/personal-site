@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 
 // Batches contain the evaluated Blender meshes in metres and independent daylight and lamplight visibility.
+import {connectBookLight} from './book-light.js';
 import {deskShadow} from './desk-shadow.js';
 import {transmission,lensCode} from './transmission.js';
-import {radiance,reflectedLight} from './probe.js';
+import {radiance,reflectedLight,reachUniforms} from './probe.js';
 import {paneData,panesGLSL} from './panes.js';
 const desk=deskShadow();
 const base='./assets/walk28/', local='./assets/room29/';
@@ -124,9 +125,13 @@ void main(){
  if(fieldSky.a<.999){
   vec4 daylight=fieldSky*fieldSky,practical=fieldLamp*fieldLamp;
   vAccess.a=daylight.a*4.031558;
-  vBounce=daylight.rgb*mix(vec3(1.),vec3(.0975,.114,.158),dusk)
-   +practical.rgb*(.825+.53*dusk)
-   +vec3(1.,.184,.028)*practical.a*(1.+.38*dusk)*max(.25,1.+2.65*(pulse-1.));
+  vec3 nearStudy=vP-vec3(4.73,1.282,-4.12),nearWing=vP-vec3(3.151,1.11,-3.022);
+  float nearBulb=1.-smoothstep(.04,1.54,min(dot(nearStudy,nearStudy),dot(nearWing,nearWing)));
+  float nearCases=1.-smoothstep(-.65,.14,-vP.z);
+  float rescue=max(nearBulb,nearCases);
+  vBounce=daylight.rgb*mix(vec3(1.),vec3(.052,.091,.151),dusk)
+   +practical.rgb*mix(.801,mix(.186,.678,rescue),dusk)
+   +vec3(1.,.184,.028)*practical.a*(.83+.24*dusk)*max(.25,1.+2.65*(pulse-1.));
  }
  gl_Position=projectionMatrix*viewMatrix*w;
 }`;
@@ -138,7 +143,7 @@ varying vec3 vP,vN,vMatter,vBounce;
 varying vec2 vUV;
 varying vec4 vStyle,vAccess,vKeys;
 varying float vKind,vHot;
-const vec3 candle=vec3(1.,.528,.203), ember=vec3(1.,.247,.037);
+const vec3 candle=vec3(1.,.566,.267), ember=vec3(1.,.279,.063);
 float sat(float x){return clamp(x,0.,1.);}
 float grain(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
 float marble(vec2 p){vec2 u=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(grain(u),grain(u+vec2(1.,0.)),f.x),mix(grain(u+vec2(0.,1.)),grain(u+1.),f.x),f.y);}
@@ -179,6 +184,7 @@ float grounding(vec3 p){
 float dotL(vec3 n,vec3 delta){return sat(.16+.84*dot(n,normalize(delta)));}
 float lamp(vec3 n,vec3 d,float brightness,float soften){return brightness*dotL(n,d)/(soften+dot(d,d));}
 
+#define ROOM_DISTANCE 1
 ${reflectedLight}
 ${panesGLSL}
 ${lensCode}
@@ -255,7 +261,15 @@ void main(){
   #ifdef WINDOW_PANE
     if(!gl_FrontFacing)discard;
     r0=glassView(r0,p);
-    alpha=.081+.67*rim;
+    // Double glazing reflects two interfaces. At night the dark
+    // exterior makes even weak reflected light perceptible.
+    float fresnel=mix(.076,.045,dusk);
+    alpha=fresnel+(.70-.12*dusk)*rim;
+    float sill=(1.-smoothstep(.65,1.043,p.y))*smoothstep(.31,.707,abs(dot(N,V)));
+    vec3 snowFill=vec3(.177,.206,.228)*sill;
+    float westShade=1.-smoothstep(.32,2.78,p.x);
+    float edgeShade=westShade*smoothstep(1.43,2.25,p.y);
+    r0=r0*mix(1.17-.53*edgeShade,1.,dusk)+snowFill*(1.-dusk);
   #endif
   #ifdef CURVED_GLASS
    if(backplateRect.z>0.){
@@ -264,7 +278,7 @@ void main(){
     alpha=.972;
    }
   #endif
-  gl_FragColor=vec4(r0+vec3(.004,.006,.008)*(1.-.6*dusk),alpha);
+  gl_FragColor=vec4(r0+vec3(.003,.004,.005)*(1.-.87*dusk),alpha);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
   return;
@@ -272,7 +286,7 @@ void main(){
  if(k>=32){
   if(k==32){
    ballFinish(p,vUV,footprint,col,N,r);
-   col*=vec3(.855,.681,.539);
+   col*=vec3(.86,.84,.74);
   }
   if(k==38){col=vec3(.95,.817,.62);r=.395;metal=.28;}
   if(k==34||k==35||k==36){
@@ -302,11 +316,12 @@ void main(){
   col*=1.+.147*stitch+.027*yarn.y+.094*streak;
   nudge=vec3(yarn.x,0.,yarn.y)*.055;
   r=.865;
+  if(k==5)col*=vec3(1.27,1.38,1.64);
  }else if(k>=15||k==11){
   vec4 originalTex=texture2D(original,vUV);
   if(k==17&&originalTex.a<.4)discard;
   col=originalTex.rgb;
-  if(k==11)col*=vec3(.80,.70,.59);
+  if(k==11)col*=mix(vec3(1.061,1.03,.914),vec3(.795,.811,.864),dusk);
   if(k>=18)col*=.904;
  }else if(k==1||k==2){
   vec2 uv=axis<.5?vec2(p.x,p.y+p.z):axis<1.5?vec2(p.y,p.x+p.z):vec2(p.z,p.x+p.y);
@@ -320,7 +335,10 @@ void main(){
   float curl=marble(uv*vec2(19.,125.)+1.6*vec2(wear,.13*pattern))-.5;
   float latewood=sin(uv.y*365.+.65*pattern+1.42*wear);
   float filtered=1.-smoothstep(.5,2.85,fwidth(uv.y*365.));
-  col*=g*mix(.74,1.09,seed)*vec3(1.,1.027,.98)*(1.+.215*curl*nearDetail+.089*latewood*filtered);r=clamp(r+pattern*.12+.09*wear,.25,.75);
+  float contrast=k==1?.53:.672;
+  float tint=mix(k==1?.787:.68,g*mix(.74,1.09,seed),contrast);
+  col*=tint*vec3(1.,1.027,.98)*(1.+.137*curl*nearDetail+.051*latewood*filtered);
+  r=clamp(r+pattern*.094+.072*wear,.25,.75);
   // The end grain follows the cut instead of stretching the long fibres.
   vec3 woodAxis=axis<.5?vec3(1.,0.,0.):axis<1.5?vec3(0.,1.,0.):vec3(0.,0.,1.);
   float cut=smoothstep(.92,.999,abs(dot(N,woodAxis)));
@@ -328,8 +346,26 @@ void main(){
   float run=length(ring-floor(ring)-.5);
   float sawn=sin(443.*run+wear*9.+pattern*1.95);
   col*=1.+cut*(.072*sawn*nearDetail-.095);
-  col*=k==1?vec3(.98,.908,.846):vec3(.92,.955,.856);
-  nudge=(axis<.5?vec3(relief.x,relief.y,relief.y):axis<1.5?vec3(relief.y,relief.x,relief.y):vec3(relief.y,relief.y,relief.x))*.16;
+  col*=k==1?mix(vec3(.687,.682,.669),vec3(.734,.695,.66),dusk):vec3(.94,1.,1.096);
+  if(k==2){
+   float backlit=max(smoothstep(8.143,8.326,-p.z),smoothstep(8.83,8.95,p.x));
+   col*=1.-.483*backlit*(1.-.63*dusk);
+   // Spindle chairs and chessboard show lighter end grain.
+   float table=1.-smoothstep(.92,1.37,length(p.xz-vec2(2.65,-6.95)));
+   col*=1.+.23*table;
+   // Secondary return around the hearth piers.
+   float crown=1.-smoothstep(1.7,2.84,abs(p.z+4.275));
+   col*=1.+.211*crown*(1.-smoothstep(.3,.78,p.x));
+   if(p.x<.64&&p.y<1.65){
+    float corner=smoothstep(5.17,8.12,-p.z);
+    float end=1.-smoothstep(.34,.63,p.x);
+    col*=1.+end*(.55-1.031*corner)*smoothstep(4.73,5.42,-p.z);
+   }
+  }
+  // Clear oil over quarter-sawn oak. Suppress only the finest perturbations
+  // once the eye cannot resolve them. Glints follow the board grain.
+  if(k==1)r=clamp(r*.81+.066+.035*curl,.285,.61);
+  nudge=(axis<.5?vec3(relief.x,relief.y,relief.y):axis<1.5?vec3(relief.y,relief.x,relief.y):vec3(relief.y,relief.y,relief.x))*(.045+.043*nearDetail);
  }else if(k==3){
   vec2 uv=xy*1.3+seed;
   float bed=marble(uv*vec2(3.,7.))-.5;
@@ -343,13 +379,16 @@ void main(){
   float fleck=smoothstep(.71,.86,marble(uv*vec2(178.,247.)+veins))*(.32+shell);
   float seam=1.-smoothstep(.018,.039,abs(marble(uv*vec2(3.4,11.8)+.48*veins2)-.435));
   col*=1.+(.12*shell-.068)-.09*seam-.29*fleck*nearDetail;
-  nudge=vec3(grit-.25*fleck,veins,fine)*.093*nearDetail;
+  nudge=vec3(grit-.25*fleck,veins,fine)*.071*nearDetail;
+  col*=vec3(.883,.953,1.015);
  }else if(k==4){
   vec2 uv=(p.xy+vec2(-.41,.37)*p.z)*1.8+seed;
   vec3 tint=texture2D(hideMap,uv).rgb;
   vec3 nap=texture2D(hideNormal,uv*1.44).xyz*2.-1.;
   float stain=marble(uv*5.)-.5;
-  col*=clamp(.61+dot(tint,vec3(1.62,3.3,1.2))+.38*stain+fine*.21,.59,1.52);
+  float closeHide=1.-smoothstep(.0006,.0031,footprint);
+  vec3 baseHide=col;
+  col*=clamp(.61+dot(tint,vec3(1.62,3.3,1.2))+.21*stain+fine*.153,.67,1.39);
   vec3 warp=vec3(.947,0.,.321);
   vec3 tangent=normalize(cross(abs(N.y)>.92?warp:vec3(0.,1.,0.),N));
   float palm=marble(uv*1.35+seed*.1);
@@ -359,8 +398,14 @@ void main(){
   float scar=marble(uv*vec2(78.,14.)+p.y*11.)-.5;
   vec3 hide=mix(vec3(.768,.823,.678),vec3(.845,.932,.732),smoothstep(-.4,.38,dye+.78*fat));
   col*=hide*mix(.723,1.057,polish)*clamp(1.+.47*dye+.16*stain+.17*fat+.081*scar*nearDetail,.74,1.31);
-  nudge=(tangent*nap.x+cross(N,tangent)*nap.y)*.293;
-  r=clamp(.445+stain*.136+nap.y*.12-.153*polish,.223,.76);
+  // Adjust absorption independently for oxblood, saddle and sofa hides.
+  col=mix(baseHide*vec3(.722,.813,.636),col,.19+.421*closeHide);
+  float player=(1.-smoothstep(.40,.61,abs(p.x-2.65)))*lineAt(-p.z,5.93,7.95,.21);
+  float study=1.-smoothstep(3.,3.55,-p.z);
+  col*=mix(vec3(.828,.845,.961),vec3(.704,.677,.623),study);
+  col*=mix(vec3(1.),vec3(1.69,1.66,1.914),player);
+  nudge=(tangent*nap.x+cross(N,tangent)*nap.y)*(.081+.115*closeHide);
+  r=clamp(.498+stain*.075+nap.y*.071-.127*polish,.326,.655);
  }else if(k==5||k==9){
   // Keep the visible three-dimensional cord and cut ends steady too.
   if(k==5&&(p.y<.03||abs(p.y-3.205)<.018))
@@ -371,6 +416,7 @@ void main(){
    col=mix(tweed(w.x,spread.x),tweed(w.y,spread.y),.5+.22*yarn);}
   col*=.77+.93*texture2D(cloth,uv*1.62).r+.17*yarn+fine*.36;r=.865;
   nudge=vec3(fine,yarn,-fine)*.087;
+  if(k==5&&p.y>.28)col*=vec3(.553,.525,.50);
  }else if(k==6){float patina=marble(xy*48.+seed*3.)-.5;col*=1.+patina*.31+fine*.12;r=clamp(r+.105*patina,.115,.84);}
  else if(k==7){col*=.82+seed*.4+.30*marble(xy*108.);}
  else if(k==10){col*=.53+marble(xy*130.);}
@@ -393,7 +439,7 @@ void main(){
   float curl=marble(cut*vec2(4.,27.))-.5;
   float pores=(marble(cut*vec2(27.,410.)+curl*2.4)-.5)*(1.-smoothstep(.0009,.004,footprint));
   float polish=chess?smoothstep(.705,.734,p.y):1.;
-  col*=mix(vec3(1.),vec3(.938,.903,.866)*(1.+curl*.17+.27*pores),polish);
+  col*=mix(vec3(1.),vec3(.97,.99,1.042)*(1.+curl*.17+.27*pores),polish);
   if(chess&&p.y>.748&&p.y<.752&&vMatter.r>.2&&vMatter.r<.3)col*=.79;
   r=mix(r,(turned?.296:k==11?.396:.354)+.075*curl-.105*pores,polish);
   nudge=mix(nudge,nudge*.24+vec3(.006,.014,.043)*pores,polish);
@@ -438,9 +484,9 @@ void main(){
  vec3 north=vec3(4.3,3.7,-8.38)-p,east=vec3(8.95,3.8,-4.1)-p;
  float northI=(.22+.78*vAccess.g)*dotL(N,north)/(1.+.044*dot(north,north));
  float eastI=(.22+.78*vAccess.b)*dotL(N,east)/(1.+.046*dot(east,east));
- float day=1.-.842*dusk;
+ float day=1.-.875*dusk;
  float upper=smoothstep(2.9,3.6,p.y);
- vec3 sky=mix(vec3(.81,.91,1.),vec3(.50,.655,1.),dusk);
+ vec3 sky=mix(vec3(.81,.91,1.),vec3(.419,.665,1.),dusk);
  float sheltered=(1.-smoothstep(1.55,3.8,-p.z))*(1.-smoothstep(2.93,3.39,p.y));
  float bay=smoothstep(4.1,7.8,-p.z);
  float vault=1.-.465*sheltered;
@@ -449,28 +495,53 @@ void main(){
  if(vAccess.a>=0.){
   // Keep normal-map directionality and use actual visible solid angle at
   // window reveals, case interiors and on the underside of the gallery.
-  vec3 fill=vec3(.145,.119,.089)*(.79+.21*N.y)*mix(1.,.47,dusk)+sky*day*(.050+.032*N.y);
+  vec3 fill=vec3(.139,.122,.108)*(.79+.21*N.y)*mix(1.,.218,dusk)+sky*day*(.050+.032*N.y);
   float aperture=mix(analytic,1.26*vAccess.a,.59);
-  light=fill*vault+sky*day*aperture+vBounce*1.90;
+  light=fill*vault+sky*day*aperture+vBounce*1.84;
  }else{
-  vec3 ambient=vec3(.171,.136,.098)*(.80+.20*N.y)*mix(1.,.55,dusk)+sky*day*(.078+.037*N.y);
+  vec3 ambient=vec3(.171,.136,.098)*(.80+.20*N.y)*mix(1.,.265,dusk)+sky*day*(.078+.037*N.y);
   ambient+=vBounce*vec3(.98,.91,.87)*mix(1.,.49,dusk);
   light=ambient*vault+sky*day*analytic;
  }
- vec3 center=vec3(4.,3.99,-4.)-p,deskL=vec3(4.73,1.157,-4.12)-p;
- vec3 readingL=vec3(3.15,1.056,-3.021)-p,fire=vec3(.566,.427,-4.275)-p;
+ vec3 center=vec3(4.,3.99,-4.)-p,deskL=vec3(4.73,1.282,-4.12)-p;
+ vec3 readingL=vec3(3.151,1.11,-3.022)-p;
+ // Source dimensions and ratios from the master lighting rig. The opening
+ // clips the light cone so it can spill onto the floor but not through stone.
+ vec3 fire=vec3(.406,.404,-4.275)-p;
+ float crossing=clamp((p.x-.50)/max(.001,-fire.x),0.,1.);
+ vec2 atArch=p.yz+crossing*fire.yz;
+ float through=(1.-smoothstep(.315,.516,abs(atArch.y+4.275)))*(1.-smoothstep(.876,1.046,atArch.x));
+ float facingOut=smoothstep(-.05,.176,-fire.x);
+ float behind=1.-smoothstep(.401,.553,p.x);
+ float throat=(1.-smoothstep(.377,.469,abs(p.z+4.275)))*(1.-smoothstep(.86,.973,p.y));
+ float hearthMask=mix(facingOut*through,throat,behind);
+ float fixtures=mix(1.,.159,dusk);
  // Keep each emitter's penumbra independent, including the flicker
  // on the jambs. Low residual light stands for the shaded room bounce.
  vec4 keyLight=mix(vec4(.25,.31,.29,.425),vec4(1.),vKeys);
  float mainL=lamp(N,center,2.17,1.22);
- float tableBeam=smoothstep(-.038,.225,readingL.y);
- float smallL=keyLight.g*lamp(N,deskL,.326,.036)*(.29+.84*smoothstep(.0,.274,deskL.y));
- smallL+=keyLight.b*lamp(N,readingL,.674,.034)*(.135+1.18*tableBeam);
- smallL+=lamp(N,vec3(7.78,1.23,-7.44)-p,.375,.06);
+ float tableBeam=smoothstep(.035,.292,readingL.y);
+ // The wide study shade illuminates the page from above. At a shallow angle
+ // the spill is blocked by its rim. A second, weaker source is under the pleats.
+ float cone=smoothstep(.285,.671,deskL.y*inversesqrt(.01+dot(deskL,deskL)));
+ float studyBeam=keyLight.g*lamp(N,deskL,.49,.061)*(.124+1.087*cone);
+ // The pool on the leather insert is bounded by the shade. A second
+ // reflection from the lining softens its edge near the base.
+ if(k==11){
+  float studyPaper=exp(-2.96*dot(deskL.xz,deskL.xz));
+  float baffle=smoothstep(.12,.69,deskL.y)*(1.-smoothstep(.599,1.043,length(deskL.xz)));
+  studyBeam+=.221*studyPaper*baffle;
+  float draught=smoothstep(.03,.48,deskL.y)*(1.-smoothstep(.02,.606,deskL.x));
+  col*=mix(vec3(1.),vec3(.63,.68,.86),dusk*(1.-draught));
+ }
+ float lowFill=lamp(N,readingL-vec3(0.,.113,0.),.13,.045);
+ float wingBeam=keyLight.b*(lamp(N,readingL,.443,.04)*(.081+.79*tableBeam)+lowFill*tableBeam);
+ float smallL=studyBeam*mix(1.,1.077,dusk)+wingBeam*mix(1.,1.153,dusk);
+ smallL+=lamp(N,vec3(7.78,1.23,-7.44)-p,.186,.06)*mix(1.,.22,dusk);
  float locality=smoothstep(.026,.32,p.x)*(1.-smoothstep(.6,1.03,p.x));
  vec3 golf=vec3(.323,2.124,-1.958)-p,helmet=vec3(.313,1.752,-.655)-p;
  float wash=lamp(N,golf,.084,.013)*smoothstep(-.01,.05,golf.y)+lamp(N,helmet,.124,.018)*smoothstep(-.01,.07,helmet.y);
- smallL+=wash*locality*(k>=32?(lifted?0.:vHot):1.);
+ smallL+=wash*1.245*locality*(k>=32?(lifted?0.:vHot):1.);
  if(k>=32){
   // Warm shelf return balanced by spill from the windows, with the
   // occlusion of the rim, cage, padding and seams baked independently.
@@ -485,27 +556,28 @@ void main(){
   vec3 dxStrip=displayStrip;
   dxStrip.z-=clamp(dxStrip.z,-.088,.088);
   float displayFade=1.-smoothstep(.142,.277,abs(displayStrip.z));
-  smallL+=lamp(N,dxStrip,.074,.019)*displayFade*(k==32||k==33?vHot:1.)*smoothstep(0.,.052,dxStrip.y);
+  smallL+=lamp(N,dxStrip,.102,.019)*displayFade*(k==32||k==33?vHot:1.)*smoothstep(0.,.052,dxStrip.y);
  }
  // Picture light and reflected illumination on the left wall.
  vec3 frame=vec3(.53,3.284,-4.275)-p;
  // This light has a horizontal diffuser, so spread its source across
  // the top rail and let it fall off just beyond the frame.
  vec3 diffuser=frame;diffuser.z-=clamp(diffuser.z,-.294,.294);
- smallL+=lamp(N,diffuser,.488,.054)*smoothstep(-.024,.122,frame.y)*locality;
- smallL+=lamp(N,vec3(1.255,2.217,-3.45)-p,.183,.31)*locality;
+ smallL+=lamp(N,diffuser,.488,.054)*mix(1.,.749,dusk)*smoothstep(-.024,.122,frame.y)*locality;
+ smallL+=lamp(N,vec3(1.255,2.217,-3.45)-p,.183,.31)*locality*mix(1.,.32,dusk);
  float spots=lamp(N,vec3(2.89,4.89,-.92)-p,.387,.18);
  spots+=lamp(N,vec3(.55,3.22,-4.275)-p,.109,.156);
  spots+=lamp(N,vec3(5.12,4.95,-2.12)-p,.48,.3)+lamp(N,vec3(6.73,1.96,-6.64)-p,.24,.22);
  spots+=lamp(N,vec3(2.82,2.58,-6.49)-p,.20,.30);
  spots+=lamp(N,vec3(2.83,2.99,-.55)-p,.137,.147)+lamp(N,vec3(2.86,5.2,-.52)-p,.162,.10);
  spots+=lamp(N,vec3(6.55,2.51,-.52)-p,.132,.127);
+ spots*=mix(1.,.295,dusk);
  spots+=mix(1.,keyLight.r,smoothstep(.0,.34,p.z))*lamp(N,vec3(4.92,2.52,1.43)-p,.78,.18)+lamp(N,vec3(3.87,2.07,1.93)-p,.239,.07)+lamp(N,vec3(5.97,2.07,1.93)-p,.239,.07);
- float warm=(mainL*vault*keyLight.r+smallL*.88+spots*.768)*(.825+.53*dusk);
+ float warm=(mainL*vault*keyLight.r*fixtures+smallL*.88+spots*.766)*.82;
  light+=candle*warm;
  // Warm return from the hearth on the lower flutes and pale stone.
  if(k==3&&p.x<.89&&abs(p.z+4.275)<1.17&&p.y<1.56)
-  light+=vec3(.33,.145,.038)*keyLight.a*exp(-1.75*dot(fire,fire));
+  light+=vec3(.235,.105,.037)*keyLight.a*exp(-1.75*dot(fire,fire))*(.15+.85*hearthMask);
  if(k==2&&p.x<.51&&p.y>1.8&&p.y<2.2&&abs(p.z+1.445)<.174){
   float pits=marble(xy*327.);
   col*=vec3(1.,.95,.9)*(.73+.46*pits);
@@ -524,9 +596,9 @@ void main(){
  }
  float pool=exp(-4.7*dot(readingL.xz,readingL.xz))*smoothstep(.14,.38,readingL.y);
  light+=vec3(.50,.235,.075)*pool*max(0.,N.y);
- if(k==21)light+=vec3(1.24,.968,.587)*exp(-5.7*dot(diffuser,diffuser));
+ if(k==21)light+=vec3(1.24,.968,.587)*mix(1.,.75,dusk)*exp(-5.7*dot(diffuser,diffuser));
  float firePower=1.+(pulse-1.)*2.65;
- float glow=lamp(N,fire,.93,.102)*firePower*keyLight.a*(1.+.38*dusk);
+ float glow=lamp(N,fire,.869,.111)*firePower*keyLight.a*(.903+.292*dusk)*(.066+.934*hearthMask);
  float aperture=(1.-smoothstep(.417,.57,abs(p.z+4.275)))*(1.-smoothstep(.9,1.2,p.y))*(1.-smoothstep(.33,.56,p.x));
  // Darkening from combustion deposits is strongest below the lintel.
  if(k==3&&p.x<.422&&abs(p.z+4.275)<.436&&p.y<1.144){
@@ -540,16 +612,25 @@ void main(){
  if(p.y>3.1){
   vec2 delta=p.xz-vec2(4.,-4.);
   vec3 fixture=vec3(4.+.73*normalize(delta+vec2(.00001)).x,4.285,-4.+.73*normalize(delta+vec2(.00001)).y);
-  light+=candle*lamp(N,fixture-p,.25,.112)*(.59+.41*dusk);
+  light+=candle*lamp(N,fixture-p,.25,.112)*.59*fixtures;
  }
+ // Light reaches a shelf return through a narrow slot. Broad vertex
+ // interpolation on the original wall cannot represent this recess.
+ if(k==0&&p.x<.51&&p.z>-.39&&p.z<.02&&vMatter.r>.60){
+  float seal=smoothstep(.112,.451,p.x);
+  ao*=.037+.963*seal;
+ }
+ // Room fill is more neutral than the direct amber sources.
+ float grey=dot(col,vec3(.242,.686,.072));
+ if(k==1||k==2||k==4||k==11)col=mix(col,vec3(grey),k==11?.17:.085);
  vec3 diffuse=col*light*ao;
  vec3 F=mix(vec3(.037),col,metal);vec3 spec=mix(F,max(F,vec3(1.-.75*r)),edge*.91);
  vec3 reflectLight=reflected(reflect(-V,N),r);
  float windowSpec=(specular(N,V,north,max(.42,r))*vAccess.g+specular(N,V,east,max(.42,r))*vAccess.b);
- float gloss=mix(k==1?.76:k==4?.44:k==5||k==9?.065:.34,1.29,metal);
+ float gloss=mix(k==1?.91:k==4?.437:k==5||k==9?.065:.34,1.29,metal);
  vec3 specL=reflectLight*gloss+sky*day*windowSpec*(.54+.42*metal);
- specL+=candle*(keyLight.g*specular(N,V,deskL,r)*.31/(.13+dot(deskL,deskL))+keyLight.b*specular(N,V,readingL,r)*.72/(.16+dot(readingL,readingL))+keyLight.r*specular(N,V,center,r)*.67);
- specL+=ember*keyLight.a*specular(N,V,fire,max(.32,r))*firePower*.88/(.38+dot(fire,fire));
+ specL+=candle*(keyLight.g*specular(N,V,deskL,r)*.31/(.13+dot(deskL,deskL))+keyLight.b*specular(N,V,readingL,r)*.72/(.16+dot(readingL,readingL))+keyLight.r*specular(N,V,center,r)*.67*fixtures);
+ specL+=ember*keyLight.a*specular(N,V,fire,max(.32,r))*firePower*.79*hearthMask/(.38+dot(fire,fire));
  if(glaze||brass||satin||k==16){
   float pane=paneLight(p,reflect(-V,N),r);
   // Separate the cool rectangular source from the existing warmer
@@ -572,7 +653,7 @@ void main(){
    specL+=vec3(1.,.824,.657)*soft*11.*(.8+.3*dusk);
    specL+=candle*specular(N,V,lifted?vec3(.58,.68,.37):helmet,max(.23,r))*(lifted?.65:vHot)*.47;
   }else{
-   specL*=.56;
+   specL*=.68;
    specL+=vec3(1.,.834,.671)*specular(N,V,lifted?vec3(.59,.814,.31):displayStrip,max(.37,r*.82))*(lifted?.91:vHot)*5.1;
   }
   if(k==34||k==35){
@@ -581,17 +662,42 @@ void main(){
    spec+=vec3(.021)*(1.-edge);
   }
  }
- vec3 rgb=diffuse*(1.-metal*.61)+specL*spec*ao*(1.08-.66*r);
- // Flame reflected in polished oak and slate. The ellipse moves with the
- // viewer and is clipped to the physical floor and the hearth itself.
- if(N.y>.89&&p.y<.062&&p.x>.395&&p.x<3.2&&abs(p.z+4.275)<1.27){
-  vec3 ray=reflect(-V,N);
-  vec3 d=normalize(fire);
-  vec2 diff=vec2(ray.y-d.y,ray.z-d.z);
-  float lobe=exp(-dot(diff*vec2(1.6,2.7),diff*vec2(1.6,2.7))*5.2)*smoothstep(.05,.51,-ray.x);
-  rgb+=vec3(.608,.204,.052)*lobe*ao*firePower/(.48+dot(fire,fire));
+ // Bound the broad glints of oiled brass and rough, lacquered surfaces.
+ float brassFactor=mix(1.,.72,smoothstep(.43,.91,metal));
+ vec3 rgb=diffuse*(1.-metal*.69)+specL*spec*ao*(1.08-.66*r)*brassFactor;
+ if(k==5&&p.y>.28){
+  float throw=lineAt(p.x,4.49,6.14,.18)*lineAt(-p.z,6.32,7.8,.21);
+  rgb*=mix(vec3(1.),vec3(.70,.764,.86),throw);
  }
- if(k==4)rgb+=vec3(.058,.022,.006)*pow(max(0.,dot(N,normalize(V+normalize(readingL)))),8.)*ao/(.24+dot(readingL,readingL));
+ if(k==5&&p.y<.08){
+  float desk=lineAt(p.x,2.524,5.435,.36)*lineAt(-p.z,2.1,5.2,.37);
+  rgb*=mix(vec3(1.13,1.073,1.05),vec3(.742,.664,.603),desk*dusk);
+ }
+ if(k==21)rgb*=mix(vec3(1.071,1.087,1.18),vec3(1.51,1.76,2.25),dusk);
+ if(k==6){
+  float lampMetal=1.-smoothstep(.47,.728,length(deskL));
+  float stand=locality*lineAt(-p.z,.36,1.97,.12)*lineAt(p.y,1.44,2.1,.12);
+  rgb*=mix(.781,1.62,lampMetal)*(1.-.684*stand);
+ }
+ if(k==32)rgb*=vec3(.92,1.071,1.31);
+ if(k==36)rgb*=.664;
+ if(k==34||k==37)rgb*=1.176;
+ // The luminous part of the flame is an upright patch, so the reflected
+ // footprint is a stretched, shifting highlight. Integrate over the patch
+ // rather than adding a viewer-facing glow to the whole floor.
+ if(N.y>.78&&p.y<.062&&p.x>.395&&p.x<3.5&&abs(p.z+4.275)<1.43){
+  vec3 ray=reflect(-V,N);
+  float t=clamp((p.x-.395)/max(.033,-ray.x),.01,5.);
+  vec2 image=vec2(p.y,p.z+4.275)+t*ray.yz;
+  float curl=(pulse-1.)*.23;
+  vec2 range=vec2(.172+curl,.308);
+  vec2 miss=max(abs(image-vec2(.416+curl,curl)) - range,0.);
+  vec2 spread=vec2(.087,.085)+vec2(.66,.39)*t*r;
+  vec2 o=miss/spread;
+  float lobe=exp(-dot(o,o))*smoothstep(.05,.49,-ray.x);
+  rgb+=vec3(.439,.149,.034)*lobe*ao*firePower/(.457+dot(fire,fire));
+ }
+ if(k==4)rgb+=vec3(.019,.012,.006)*pow(max(0.,dot(N,normalize(V+normalize(readingL)))),9.)*ao/(.29+dot(readingL,readingL));
  if(k==4||k==9||k==5)rgb+=col*pow(1.-nv,3.)*(k==4?.153:.372)*ao;
  if(k==8){
   // The parchment is brightest opposite its bulb. Radial fibres,
@@ -608,7 +714,11 @@ void main(){
   float soft=1.-smoothstep(.82,1.13,d);
   float lampCloth=.37+(.68+.25*soft)*exp(-d*d*2.54)+.157*soft+strand*nearDetail+fine*.065;
   float transmit=vHot>.24?4.8:mix(lampCloth,1.,smoothstep(.32,.75,length(from)));
-  rgb=rgb*.285+vec3(1.,.526,.243)*transmit*(1.025+.32*dusk);
+  float studyShade=p.x>4.43&&p.y<1.6&&p.z< -3.71?1.:0.;
+  // Brass harp casts a small lip on the upper half of the desk shade.
+  float hem=1.-smoothstep(1.242,1.268,p.y);
+  float tableCut=mix(1.,.528+1.53*hem,studyShade);
+  rgb=rgb*.167+mix(vec3(1.,.486,.228),vec3(1.071,.446,.171),dusk)*transmit*tableCut*(1.747+.405*dusk);
  }
  if(k==7)rgb+=col*.18*day;
  if(k==2&&p.y>.898&&p.y<1.014&&distance(p,vec3(3.7418,.9593,-3.9777))<.052){
@@ -675,7 +785,7 @@ export async function loadInterior(meta,manifest,rig,progress){
  };
  let downloaded=0;
  async function probes(){
-  all.reflectionMap=await radiance(small);progress((++downloaded)*.44/(Object.keys(meta.images).length+3));
+  all.reflectionMap=await radiance(small);connectBookLight(all.reflectionMap,rig.pulse);progress((++downloaded)*.44/(Object.keys(meta.images).length+3));
  }
  const textures=Promise.all([...Object.entries(meta.images).map(([name,file])=>pic(name,base+file)),pic('kilims','./assets/light30/kilims.png'),pic('penumbra','./assets/light30/contact.png'),probes()]);
  const rail=root.userData.railPosition={value:7.60};
@@ -686,6 +796,7 @@ export async function loadInterior(meta,manifest,rig,progress){
   const params={penumbra:all.penumbra,oak:all.oak,oakNormal:all.oakNormal,hideMap:all.hide,hideNormal:all.hideNormal,cloth:all.rug,kilims:all.kilims,original:all[tex]||all.desk,reflectionMap:all.reflectionMap};
   const uniforms=Object.fromEntries(Object.entries(params).map(([k,value])=>[k,{value}]));
   Object.assign(uniforms,{dusk:rig.dusk,pulse:rig.pulse,railPosition:rail,...desk.uniforms});
+  Object.assign(uniforms,reachUniforms);
   if(tex==='glass')Object.assign(uniforms,paneData);
   const m=new THREE.ShaderMaterial({uniforms,vertexShader:vertex,fragmentShader:fragment,side:THREE.DoubleSide,transparent,opacity:transparent?.12:1,depthWrite:!transparent});
   if(tex==='bottle'){

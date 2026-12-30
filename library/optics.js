@@ -1,3 +1,4 @@
+import {display} from './develop.js';
 import * as THREE from 'three';
 
 // One linear scene render. Shelf, fire, furniture and trees share depth and
@@ -7,18 +8,19 @@ varying vec2 at;
 void main(){at=position.xy*.5+.5;gl_Position=vec4(position.xy,0.,1.);}`;
 const cameraSpace=`
 varying vec2 at;
-uniform vec2 px,plane,lens;
+uniform vec2 px,plane,lens,shift,quality;
 uniform sampler2D depthMap;
+vec2 centre(vec2 u){return min((floor(u/px+.0002)+.5)*px,1.-.5*px);}
 float distanceAt(vec2 u){
  float d=texture2D(depthMap,u).r;
- return plane.x*plane.y/(plane.y-d*(plane.y-plane.x));
+ return plane.x/(1.-d+d*(plane.x/plane.y));
 }
-vec3 point(vec2 u){return vec3((2.*u-1.)*lens,-1.)*distanceAt(u);}
+vec3 point(vec2 u){return vec3((2.*u-1.+shift)*lens,-1.)*distanceAt(u);}
 `;
 const contact=cameraSpace+`
 vec3 closest(vec3 a,vec3 b){return abs(a.z)<abs(b.z)?a:b;}
 void main(){
- vec2 p=(floor(at/px)+.5)*px;
+ vec2 p=centre(at);
  vec3 c=point(p);
  float z=-c.z;
  if(z>13.){gl_FragColor=vec4(1.,z,0.,1.);return;}
@@ -33,8 +35,10 @@ void main(){
  float offset=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
  vec2 d=vec2(cos(6.28318*offset),sin(6.28318*offset));
  float shade=0.;
+ int taps=quality.y<1.5?11:16;
  for(int i=0;i<16;i++){
-  float t=(float(i)+offset)*.0625;
+  if(i>=taps)break;
+  float t=(float(i)+offset)/float(taps);
   vec2 v=p+round((1.25+t*t*span)*d)*px;
   vec3 a=point(v)-c;
   float r2=dot(a,a);
@@ -43,7 +47,7 @@ void main(){
   shade+=clamp(h*inversesqrt(max(1.e-9,r2))-.048,0.,1.)*w;
   d=mat2(-.73737,.67549,-.67549,-.73737)*d;
  }
- float visibility=exp(-shade*.19*(1.-smoothstep(7.,13.,z)));
+ float visibility=exp(-shade*(3.04/float(taps))*(1.-smoothstep(7.,13.,z)));
  gl_FragColor=vec4(visibility,z,0.,1.);
 }`;
 const glare=`
@@ -78,21 +82,30 @@ void main(){
 const surfaces=`
 uniform mat3 axes;
 uniform vec3 eye;
-uniform vec2 shift,quality;
+
 vec3 unproject(vec2 uv,float z){
  return vec3((uv*2.-1.+shift)*lens,-1.)*z;
 }
 // x is the weight of the finish and y the radius of its reflection cone.
 vec2 polish(vec3 w,float z){
- float e=.00046+.00012*z;
+ float e=.00043+.00012*z;
+ // Only the visible finish of each case, including the sports shelf.
+ // Pegs, rugs, and vertical grain receive their original probe response.
+ if(w.x>.004&&w.x<.378&&w.y>.206&&w.y<3.&&
+    ((w.z<-.50&&w.z>-2.901)||(w.z<-5.604&&w.z>-8.001))){
+  float h=.2375+.39*round((w.y-.2375)/.39);
+  if(abs(w.y-h)<e)return vec2(.71,.173);
+ }
  if(abs(w.y-.0091)<e){
   if(w.x>.01&&w.x<8.99&&w.z<0.&&w.z>-8.4)
    return w.x<.84&&abs(w.z+4.275)<1.16?vec2(.87,.212):vec2(1.,.168);
   if(abs(w.x-4.925)<1.36&&abs(w.z-1.5)<1.21)return vec2(.81,.137);
  }
  if(abs(w.y-3.2)<e&&w.z<0.&&w.z>-2.99&&w.x>0.&&w.x<9.)return vec2(.88,.184);
+ if(abs(w.y-.5975)<e&&abs(w.x-8.05)<.302&&abs(w.z+7.455)<.253)return vec2(.95,.152);
+ if(abs(w.y-.7969)<e&&abs(w.x-3.36)<.344&&abs(w.z+4.03)<.151)return vec2(1.,.143);
  if(abs(w.y-.77)<e&&abs(w.x-4.)<1.2&&abs(w.z+4.)<.55)return vec2(1.04,.129);
- if(abs(w.y-.7505)<e+.0005&&abs(w.x-2.65)<.45&&abs(w.z+6.95)<.45)return vec2(1.22,.107);
+ if(abs(w.y-.7505)<e+.0005&&abs(w.x-2.65)<.45&&abs(w.z+6.95)<.45)return vec2(1.26,.105);
  if(abs(w.y-.6393)<e&&distance(w.xz,vec2(3.078,-3.065))<.24)return vec2(.86,.164);
  if(abs(w.x-6.35)<.69&&abs(w.z+6.15)<.395){
   if(abs(w.y-.475)<e)return vec2(.96,.154);
@@ -113,13 +126,13 @@ float sceneZ(vec2 u){
 float separation(vec2 u,float rz,vec3 up,vec3 p){
  // At a grazing angle the first few steps can land on the same plank
  // texel. Reject it by height at the actual depth sample's pixel centre.
- vec2 q=(floor(u/px)+.5)*px;
+ vec2 q=centre(u);
  float z=sceneZ(q);
  if(dot(up,unproject(q,z)-p)<.00056+.00012*z)return -1.;
  return rz-z;
 }
 vec4 traceReflection(){
- vec2 uv=(floor(at/px)+.5)*px;
+ vec2 uv=centre(at);
  float z=sceneZ(uv);
  if(z>11.)return vec4(0.);
  vec3 p=unproject(uv,z),w=eye+axes*p;
@@ -132,7 +145,12 @@ vec4 traceReflection(){
  vec3 ray=reflect(incident,up);
  vec3 side=normalize(cross(up,ray)+vec3(.000001,0.,0.));
  vec2 seed=gl_FragCoord.xy;
- float turn=fract(52.982*fract(dot(seed,vec2(.06711056,.00583715))));
+ // Interleave opposing slopes across each 2x2 group. Every group
+ // spans the roughness cone even on the first frame after a teleport.
+ vec2 block=floor(seed*.5);
+ float spin=fract(52.982*fract(dot(block,vec2(.06711056,.00583715))));
+ vec2 parity=mod(floor(seed),2.);
+ float turn=fract(spin+.5*parity.x+.75*parity.y);
  float angle=6.2831853*(turn+.25*quality.x);
  float radius=fract(dot(seed,vec2(.75487767,.56984029))+.375*quality.x);
  ray=normalize(ray+finish.y*sqrt(radius)*(cos(angle)*side+sin(angle)*cross(side,ray)));
@@ -167,9 +185,11 @@ vec4 traceReflection(){
   }
  }
  float metres=2.*lens.y*px.y*z;
- float start=.00048+.67*metres;
+ float start=.00043+.56*metres;
  if(limit<start)return vec4(0.);
- int steps=quality.y>1.5?32:21;
+ // Preserve the same ray, lobe, origin, range, and energy at every
+ // tier. Only the number of depth evaluations tracks GPU headroom.
+ int steps=quality.y>2.5?31:(quality.y>1.5?21:12);
  float lo=0.,hi=0.;
  bool solid=false;
  for(int i=0;i<32;i++){
@@ -185,6 +205,7 @@ vec4 traceReflection(){
  float confidence=1.;
  if(solid){
   for(int j=0;j<5;j++){
+   if(quality.y<1.5&&j==4)break;
    float t=.5*(lo+hi),rz=z-ray.z*t;
    if(separation(uv+slope*t/rz,rz,up,p)>0.)hi=t;
    else lo=t;
@@ -203,48 +224,115 @@ vec4 traceReflection(){
  // A finite highlight rolloff prevents a single hot spark dominating
  // the surrounding rough surface. Keep the ratios in linear colour.
  incoming/=1.+.173*max(incoming.r,max(incoming.g,incoming.b));
- float fresnel=.034+.158*pow(1.-clamp(facing,0.,1.),3.5);
+ float fresnel=.039+.174*pow(1.-clamp(facing,0.,1.),3.5);
  return vec4(incoming,1.)*(trust*fresnel*finish.x);
 }
 void main(){gl_FragColor=traceReflection();}`;
 const develop=cameraSpace+`
 uniform sampler2D lightMap,shadeMap,bloomMap;
 uniform vec2 small;
-#ifdef STORED
+#ifdef TRACING
  ${surfaces}
  uniform sampler2D reflectionMap;
 #endif
+#ifdef MOVING
+ uniform sampler2D previousMap;
+ uniform mat4 reproject;
+ uniform vec2 history;
+ // Reproject a static world point into the preceding jittered view.
+ // The fourth channel carries its own linear depth, or zero for moving
+ // coverage. A newly exposed face cannot borrow a foreground colour.
+ vec3 historyResolve(vec3 c,vec4 frame,float z){
+  if(history.x<=0.||frame.a<.995)return c;
+  vec4 prev=reproject*vec4(unproject(at,z),1.);
+  if(prev.w<plane.x)return c;
+  vec2 uv=.5+.5*prev.xy/prev.w;
+  vec2 edge=min(uv,1.-uv);
+  if(min(edge.x,edge.y)<max(px.x,px.y))return c;
+  vec4 past=textureLod(previousMap,uv,0.);
+  float dz=abs(prev.w-past.a);
+  float threshold=.0016+.006*prev.w;
+  if(dz>=threshold)return c;
+  vec2 delta=(at-uv)/px;
+  float motion=length(delta);
+  float keep=(1.-smoothstep(.16*threshold,threshold,dz))*history.x;
+  // Clip in linear colour against the current footprint, including its
+  // occlusion and exposure. The small allowance preserves penumbras.
+  vec3 a=textureLod(lightMap,at+vec2(px.x,0.),0.).rgb;
+  vec3 b=textureLod(lightMap,at-vec2(px.x,0.),0.).rgb;
+  vec3 d=textureLod(lightMap,at+vec2(0.,px.y),0.).rgb;
+  vec3 e=textureLod(lightMap,at-vec2(0.,px.y),0.).rgb;
+  vec3 gain=clamp((c+.006)/(frame.rgb+.006),vec3(.54),vec3(1.42));
+  vec3 lo=min(c,min(min(a,b),min(d,e))*gain),hi=max(c,max(max(a,b),max(d,e))*gain);
+  vec3 pad=.045*c+.0025;
+  vec3 old=clamp(past.rgb,lo-pad,hi+pad);
+  // Shiny objects and transparent layers can have independent optical
+  // flow. A changing highlight has a shorter memory than flat paint.
+  vec3 relative=abs(c-past.rgb)/(.029+c+abs(past.rgb));
+  float shiftLight=max(relative.r,max(relative.g,relative.b));
+  keep*=1.-.72*smoothstep(.13,.65,shiftLight);
+  keep*=mix(.77,.39,smoothstep(1.,54.,motion));
+  keep*=1.-smoothstep(64.,145.,motion);
+  return mix(c,old,keep);
+ }
+#endif
 void main(){
  float z=distanceAt(at);
- vec2 q=at/small-.5, cell=(floor(q+.5)+.5)*small, f=fract(q+.5)-.5;
- float total=.055,visible=.055;
- #ifdef STORED
-  vec4 bounce=vec4(0.);
-  bool receiver=quality.y>.5&&polish(eye+axes*unproject(at,z),z).x>0.;
+ vec2 q=at/small-.5;
+ #ifdef MOVING
+  vec2 cell=(floor(q)+.5)*small, f=fract(q);
+  const int begin=0;
+ #else
+  vec2 cell=(floor(q+.5)+.5)*small, f=fract(q+.5)-.5;
+  const int begin=-1;
  #endif
- for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){
+ float total=.055,visible=.055;
+ #ifdef TRACING
+  vec4 bounce=vec4(0.);
+  vec3 w0=eye+axes*unproject(at,z);
+  bool receiver=z<11.&&quality.y>.5&&polish(w0,z).x>0.;
+  float received=.047;
+ #endif
+ for(int j=begin;j<=1;j++)for(int i=begin;i<=1;i++){
   vec2 o=vec2(float(i),float(j));
   vec2 t=texture2D(shadeMap,cell+o*small).rg;
-  float w=1./(1.+dot(o-f,o-f)*1.32);
+  #ifdef MOVING
+   vec2 dist=abs(o-f);
+   float base=(1.-.82*dist.x)*(1.-.82*dist.y)*2.5;
+  #else
+   float base=1./(1.+dot(o-f,o-f)*1.32);
+  #endif
+  float w=base;
   float jump=abs(z-t.y)/(.004+.0095*min(6.,z));
   w/=1.+jump*jump;
   total+=w;visible+=t.x*w;
-  #ifdef STORED
-   if(receiver)bounce+=w*textureLod(reflectionMap,cell+o*small,0.);
+  #ifdef TRACING
+   if(receiver){
+    // A centimetre in camera depth can be a fraction of a millimetre
+    // in height on a plank. Reject the feet of chairs and raised books.
+    vec2 tap=clamp(cell+o*small,small*.5,1.-small*.5);
+    vec3 up=vec3(axes[0].y,axes[1].y,axes[2].y);
+    float h=abs(dot(up,unproject(centre(tap),t.y))+(eye.y-w0.y));
+    float r=(1.-smoothstep(.00055+.00036*z,.00125+.00068*z,h))*base;
+    received+=r;bounce+=r*textureLod(reflectionMap,tap,0.);
+   }
   #endif
  }
  vec4 frame=texture2D(lightMap,at);vec3 c=frame.rgb;
- #ifdef STORED
+ #ifdef TRACING
   // The existing bilateral weights reject colour across depth breaks.
   // Hits replace a small amount of the baked response, misses leave it intact.
-  c+=(bounce.rgb-bounce.a*c)/total;
+  c+=(bounce.rgb-bounce.a*c)/received;
  #endif
  float lum=dot(c,vec3(.2126,.7152,.0722));
  c*=mix(visible/total,1.,smoothstep(.51,1.28,lum));
  c+=texture2D(bloomMap,at).rgb*.099;
  // Smooth optical falloff. Never darken the separate inspection view.
  vec2 r=at-.5;c*=1.-.355*dot(r,r);
- #ifdef STORED
+ #ifdef MOVING
+  c=clamp(c,vec3(0.),vec3(48.));
+  gl_FragColor=vec4(historyResolve(c,frame,z),frame.a<.995?0.:z);
+ #elif defined(STORED)
   // Compress linear values into four small sample buffers. Keep the
   // highlight range for the common tone mapper after reconstruction.
   c=clamp(c,vec3(0.),vec3(48.));
@@ -263,6 +351,9 @@ const reconstruct=`
 varying vec2 at;
 uniform sampler2D a,b,c,d;
 uniform float count;
+uniform sampler2D walking;
+uniform vec2 walkJitter;
+uniform float linger;
 vec3 radiance(vec4 p){
  vec3 q=p.rgb*p.rgb;
  return q/max(vec3(.017),1.-q);
@@ -273,128 +364,196 @@ void main(){
  vec3 sum=now+radiance(v)*step(2.,count)+radiance(w)*step(3.,count)+radiance(x)*step(4.,count);
  float stable=min(min(u.a,v.a),min(w.a,x.a));
  float old=smoothstep(.73,.997,stable);
- gl_FragColor=vec4(mix(now,sum/count,old),1.);
+ vec3 c=mix(now,sum/count,old);
+ // Normalised linear colour at the same eye pose is already available
+ // when the walker pauses. Let the first three finer samples replace it
+ // progressively. The fourth and all subsequent sets stand alone.
+ if(linger>0.&&old>.996){
+  vec4 prior=texture2D(walking,at-walkJitter);
+  vec3 limit=.005+.34*c;
+  vec3 entering=clamp(prior.rgb,c-limit,c+limit);
+  if(prior.a>0.)c=mix(c,entering,linger);
+ }
+ gl_FragColor=vec4(c,1.);
+ #include <tonemapping_fragment>
+ #include <colorspace_fragment>
+}`;
+const present=`
+varying vec2 at;
+uniform sampler2D image;
+uniform vec2 px;
+uniform float crisp;
+uniform vec2 jitterUV;
+void main(){
+ vec2 uv=at-jitterUV;
+ vec3 c=texture2D(image,uv).rgb;
+ if(crisp>0.){
+  vec3 a=texture2D(image,uv+vec2(px.x,0.)).rgb;
+  vec3 b=texture2D(image,uv-vec2(px.x,0.)).rgb;
+  vec3 d=texture2D(image,uv+vec2(0.,px.y)).rgb;
+  vec3 e=texture2D(image,uv-vec2(0.,px.y)).rgb;
+  vec3 lo=min(c,min(min(a,b),min(d,e))),hi=max(c,max(max(a,b),max(d,e)));
+  c=clamp(c+crisp*(c-.25*(a+b+d+e)),lo,hi);
+ }
+ gl_FragColor=vec4(c,1.);
  #include <tonemapping_fragment>
  #include <colorspace_fragment>
 }`;
 export function createOptics(renderer){
- const enabled=renderer.extensions.has('EXT_color_buffer_float');
- const direct={hdr:false,render(scene,camera){renderer.render(scene,camera);}};
- if(!enabled)return direct;
- const lean=matchMedia('(pointer: coarse), (max-width: 760px)').matches||navigator.deviceMemory<=4;
- const sharp=pipeline(renderer,1,!lean);
- let travelling,slow=false,first=0,previous=0,average=16,settle=0;
- let held,ladder,samples=0;
- let pace=18,detail=2;
- const last=new THREE.Matrix4(),view=new THREE.Matrix4();
- return {hdr:true,get moving(){return slow&&performance.now()<settle;},get count(){return samples;},
- render(scene,camera,moving,selected,rungs){
-  const now=performance.now(),elapsed=now-previous;previous=now;
+ const direct={hdr:false,moving:false,count:0,scale:1,quality:0,
+   render(scene,camera){renderer.render(scene,camera);}};
+ if(!renderer.extensions.has('EXT_color_buffer_float'))return direct;
+ const low=navigator.deviceMemory<=4;
+ const lean=matchMedia('(pointer: coarse), (max-width: 760px)').matches||low;
+ // Both resolutions use this pair. A fresh camera cut, changed scene, or
+ // switch of scale invalidates history before the next read.
+ const motion=lean?null:[0,1].map(()=>new THREE.WebGLRenderTarget(1,1,{
+   type:THREE.HalfFloatType,depthBuffer:false,minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter}));
+ // Build on first draw, after asynchronous resources have arrived.
+ let sharp;
+ // Two reduced budgets for sustained load. Never shift between them
+ // during one walk, even when a window camera needs to refresh.
+ let walkScale=lean?.86:.815;
+ const stop={image:null,shift:new THREE.Vector2(),weight:0};
+ let travelling,slow=false,first=0,previous,pace=18,settle=0;
+ let held,ladder,samples=0,tier=2,weight=1,quality=0,scale=1,lastDusk=0;
+ const view=new THREE.Matrix4(),last=new THREE.Matrix4();
+ return {hdr:true,get moving(){return performance.now()<settle;},get count(){return samples;},
+ get scale(){return scale;},get quality(){return quality;},
+ render(scene,camera,active,selected,rungs,dusk=0){
+  const now=performance.now(),dt=now-previous;
+  const light=Math.abs(dusk-lastDusk);
+  const reset=previous==null||dt>200||active||held!==selected||ladder!==rungs||light>.24;
+  previous=now;lastDusk=dusk;held=selected;ladder=rungs;
   view.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
-  if(!last.equals(view)||moving||held!==selected||ladder!==rungs||elapsed>200){
-   last.copy(view);settle=now+126;held=selected;ladder=rungs;
+  if(reset||!last.equals(view)){last.copy(view);settle=now+113;}
+  const moving=now<settle;
+  // Sample only native-resolution frames. Hysteresis avoids alternating
+  // walk quality when a slower room opens into a compact reading bay.
+  if(dt>4&&dt<165&&scale===1&&selected==null){
+   pace=pace*.91+dt*.09;
+   if(++first>26&&pace>31.4)slow=true;
+   else if(first>48&&pace<22.9)slow=false;
+   if(pace>51)tier=1;
+   else if(pace<22)tier=3;
+   else if((tier===3&&pace>30)||(tier===1&&pace<38))tier=2;
   }
-  if(elapsed>4&&elapsed<125&&!(slow&&now<settle)){
-   average=average*.92+elapsed*.08;
-   if(++first>22&&average>23.8)slow=true;
-   else if(first>90&&average<17.5)slow=false;
-  }
-  if(slow&&now<settle){
-   travelling??=pipeline(renderer,lean?.83:.70,false);
-   travelling(scene,camera,false);samples=0;
-  }else{
-   const still=now>=settle&&!lean;
-   // Adapt to the cost of settled frames only. Separate thresholds keep
-   // the trace budget from oscillating near a frame-rate boundary.
-   if(still&&selected==null&&samples===4&&elapsed>4&&elapsed<200){
-    pace=.9*pace+.1*elapsed;
-    if(pace>53)detail=0;
-    else if(pace<22)detail=2;
-    else if((detail===2&&pace>30)||(detail===0&&pace<35))detail=1;
-   }
-   samples=sharp(scene,camera,still,samples===0,selected==null?detail:0);
-  }
+  if(!lean&&slow&&!travelling)walkScale=pace>43?.716:.815;
+  if(reset||light>.008){stop.image=null;stop.weight=0;}
+  const next=slow&&moving?walkScale:1;
+  const restart=reset||next!==scale;
+  weight=restart?0:Math.max(0,1.-light*12);
+  scale=next;
+  quality=low?0:lean?1:moving?Math.max(1,tier-1):tier;
+  const draw=scale===1?(sharp??=pipeline(renderer,1,!lean,!low,motion,stop)):(travelling??=pipeline(renderer,walkScale,false,!low,motion,stop));
+  samples=draw(scene,camera,!moving&&!lean,restart||samples===0,quality,weight);
  }};
 }
-function pipeline(renderer,scale,refine){
+function pipeline(renderer,scale,refine,traceable,motion,stop){
  const depth=new THREE.DepthTexture(1,1,THREE.UnsignedIntType);
  const color=new THREE.WebGLRenderTarget(1,1,{type:THREE.HalfFloatType,depthTexture:depth,samples:0});
  const buffer=(settings={})=>new THREE.WebGLRenderTarget(1,1,{type:THREE.HalfFloatType,depthBuffer:false,...settings});
- const shade=buffer({format:THREE.RGFormat,minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter});
+ const nearest={minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter};
+ const shade=buffer({format:THREE.RGFormat,...nearest});
  const bloom=buffer(),blur=buffer();
  const triangle=new THREE.BufferGeometry();
  triangle.setAttribute('position',new THREE.Float32BufferAttribute([-1,-1,0,3,-1,0,-1,3,0],3));
  const screen=new THREE.Camera(),mesh=new THREE.Mesh(triangle,null);
  mesh.frustumCulled=false;
  const pair=()=>new THREE.Vector2();
- const px=pair(),small=pair(),plane=pair(),lens=pair(),across=pair(),up=pair();
- const shared={px,plane,lens,depthMap:depth,lightMap:color.texture};
+ const px=pair(),small=pair(),plane=pair(),lens=pair(),across=pair(),up=pair(),shift=pair();
+ const shared={px,plane,lens,shift,quality:pair(),depthMap:depth,lightMap:color.texture};
  function pass(fragmentShader,params,toneMapped=false){
   const uniforms=Object.fromEntries(Object.entries(params).map(([name,value])=>[name,{value}]));
+  if(toneMapped)fragmentShader=display(fragmentShader,uniforms);
   const mat=new THREE.ShaderMaterial({uniforms,vertexShader:vertex,fragmentShader,depthTest:false,depthWrite:false,toneMapped});
-  return target=>{mesh.material=mat;renderer.setRenderTarget(target);renderer.render(mesh,screen);};
+  const draw=target=>{mesh.material=mat;renderer.setRenderTarget(target);renderer.render(mesh,screen);};
+  draw.uniforms=uniforms;
+  return draw;
  }
  const horizon=pass(contact,shared),hot=pass(glare,shared);
  const horizontal=pass(soften,{sourceMap:bloom.texture,stepUV:across}),vertical=pass(soften,{sourceMap:blur.texture,stepUV:up});
- const expose={...shared,small,shadeMap:shade.texture,bloomMap:bloom.texture};
- const finish=pass(develop,expose,true);
- const sheen=refine&&buffer({minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter});
- const surface=refine&&{axes:new THREE.Matrix3(),eye:new THREE.Vector3(),shift:pair(),quality:pair()};
- const trace=refine&&pass(reflection,{...shared,...surface});
- const record=refine&&pass('#define STORED\n'+develop,{...expose,...surface,reflectionMap:sheen.texture},false);
- const plates=refine?offsets.map(()=>buffer({type:THREE.UnsignedByteType,minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter})):[];
- const mixMat=refine&&new THREE.ShaderMaterial({vertexShader:vertex,fragmentShader:reconstruct,
-   depthTest:false,depthWrite:false,uniforms:{a:{value:null},b:{value:null},c:{value:null},d:{value:null},count:{value:4}}});
- let n=0,k=0;
+ const sheen=traceable&&buffer(nearest);
+ const surface={axes:new THREE.Matrix3(),eye:new THREE.Vector3(),quality:shared.quality};
+ const trace=traceable&&pass(reflection,{...shared,...surface});
+ const expose={...shared,...surface,small,shadeMap:shade.texture,bloomMap:bloom.texture,
+   reflectionMap:traceable?sheen.texture:null};
+ const finish=!motion&&pass((traceable?'#define TRACING\n':'')+develop,expose,true);
+ const record=refine&&pass('#define TRACING\n#define STORED\n'+develop,expose);
+ const previousClip=new THREE.Matrix4(),reproject=new THREE.Matrix4(),history=pair();
+ const follow=motion&&pass('#define TRACING\n#define MOVING\n'+develop,{...expose,previousMap:null,reproject,history});
+ const show=motion&&pass(present,{image:null,px,jitterUV:pair(),crisp:scale<1?.24:0},true);
+ const plates=refine?offsets.map(()=>buffer({type:THREE.UnsignedByteType,...nearest})):[];
+ const mix=refine&&pass(reconstruct,{a:null,b:null,c:null,d:null,count:4,walking:null,walkJitter:stop.shift,linger:0},true);
+ let n=0,k=0,phase=0,front=0,valid=false;
  function resolve(){
-  const u=mixMat.uniforms;
+  const u=mix.uniforms;
   u.a.value=plates[k].texture;
   u.b.value=n>1?plates[(k+3)%4].texture:u.a.value;
   u.c.value=n>2?plates[(k+2)%4].texture:u.b.value;
   u.d.value=n>3?plates[(k+1)%4].texture:u.a.value;
-  u.count.value=n;
-  mesh.material=mixMat;renderer.setRenderTarget(null);renderer.render(mesh,screen);
+  u.walking.value=stop.image;
+  u.linger.value=stop.image?stop.weight*(4-n)*.241:0;
+  u.count.value=n;mix(null);
   k=(k+1)%4;
  }
  const size=pair();
  function resize(){
   renderer.getDrawingBufferSize(size);
   const w=Math.max(1,Math.round(size.x*scale)),h=Math.max(1,Math.round(size.y*scale));
-  if(w===color.width&&h===color.height)return;
-  n=k=0;for(const plate of plates)plate.setSize(w,h);
+  if(w===color.width&&h===color.height&&px.x!==0)return;
+  if(stop.width!==size.x||stop.height!==size.y)stop.image=null;
+  n=k=0;valid=false;
+  for(const plate of plates)plate.setSize(w,h);
   color.setSize(w,h);shade.setSize(Math.ceil(w/2),Math.ceil(h/2));
-  if(refine)sheen.setSize(shade.width,shade.height);
+  if(traceable)sheen.setSize(shade.width,shade.height);
   for(const target of [bloom,blur])target.setSize(Math.ceil(w/4),Math.ceil(h/4));
   px.set(1/w,1/h);small.set(1/shade.width,1/shade.height);
-  across.set(1.38/bloom.width,0);up.set(0,1.38/bloom.height);
+  across.set(1.38*scale/bloom.width,0);up.set(0,1.38*scale/bloom.height);
  }
  renderer.info.autoReset=false;
- return (scene,camera,still,restart,detail=0)=>{
+ return (scene,camera,still,restart,detail,weight)=>{
   resize();plane.set(camera.near,camera.far);
   const p=camera.projectionMatrix.elements;
   lens.set(1/p[0],1/p[5]);
   if(!still||restart)n=k=0;
   renderer.info.reset();renderer.setRenderTarget(color);
-  const x=p[8],y=p[9];
-  if(still){
-   p[8]+=offsets[k][0]*2*px.x;p[9]+=offsets[k][1]*2*px.y;
+  const x=p[8],y=p[9],offset=offsets[still?k:phase];
+  // Smaller excursions under motion keep thin book lettering legible.
+  const jitter=still?2:motion?.817:0;
+  if(jitter){
+   p[8]+=offset[0]*jitter*px.x;p[9]+=offset[1]*jitter*px.y;
    camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
-   surface.shift.set(p[8],p[9]);
-   surface.quality.set(k,detail);
   }
+  shift.set(p[8],p[9]);surface.quality.set(still?k:motion?phase:0,detail);
+  if(motion&&!still){
+   for(const f of motion)if(f.width!==color.width||f.height!==color.height){
+    f.setSize(color.width,color.height);valid=false;
+   }
+   reproject.multiplyMatrices(previousClip,camera.matrixWorld);
+   previousClip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
+   history.x=valid?weight:0;
+   show.uniforms.jitterUV.value.set(.5*(p[8]-x),.5*(p[9]-y));
+  }else valid=false;
   try{renderer.render(scene,camera);}
-  finally{if(still){
+  finally{if(jitter){
    p[8]=x;p[9]=y;
    camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
   }}
   horizon(shade);hot(bloom);horizontal(blur);vertical(bloom);
+  if(traceable){
+   surface.axes.setFromMatrix4(camera.matrixWorld);
+   surface.eye.setFromMatrixPosition(camera.matrixWorld);
+   trace(sheen);
+  }
   if(still){
-   if(detail){
-    surface.axes.setFromMatrix4(camera.matrixWorld);
-    surface.eye.setFromMatrixPosition(camera.matrixWorld);
-    trace(sheen);
-   }
    record(plates[k]);n=Math.min(n+1,4);resolve();
+  }else if(motion){
+   follow.uniforms.previousMap.value=valid?motion[1-front].texture:null;
+   follow(motion[front]);show.uniforms.image.value=motion[front].texture;show(null);
+   stop.image=motion[front].texture;stop.shift.copy(show.uniforms.jitterUV.value);
+   stop.weight=valid?weight:0;stop.width=size.x;stop.height=size.y;
+   valid=true;front=1-front;phase=(phase+1)%4;
   }else finish(null);
   return n;
  };

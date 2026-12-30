@@ -15,14 +15,30 @@ export function createVisibility(room,exterior){
   room.traverse(o=>{
     const ranges=o.userData.ranges;
     if(!ranges)return;
-    const bounds=ranges.map(coords=>box(...coords.map(v=>v*.001)));
-    const g=o.geometry,stride=o.userData.stride;
+    // Refine the shipping bounds after the old sports display and
+    // redundant rug layers have been retired. Keep the original index
+    // order for raycasts and fold adjacent spans back into single draws.
+    const g=o.geometry,stride=3*384;
+    const idx=g.index.array,p=g.attributes.position.array,bounds=[];
+    for(let i=0;i<idx.length;i+=stride){
+      const end=Math.min(i+stride,idx.length);
+      let x0=Infinity,y0=Infinity,z0=Infinity,x1=-Infinity,y1=-Infinity,z1=-Infinity;
+      for(let j=i;j<end;j++){
+        const k=idx[j]*3;
+        if(k===0&&idx[j-j%3]===0&&idx[j-j%3+1]===0&&idx[j-j%3+2]===0)continue;
+        const x=p[k],y=p[k+1],z=p[k+2];
+        if(x<x0)x0=x;if(x>x1)x1=x;
+        if(y<y0)y0=y;if(y>y1)y1=y;
+        if(z<z0)z0=z;if(z>z1)z1=z;
+      }
+      bounds.push(x0<=x1?box(x0,y0,z0,x1,y1,z1).expandByScalar(.014):null);
+    }
     o.material=[o.material];o.frustumCulled=false;
     clusters.push(()=>{
       let first=-1;
       g.clearGroups();
       for(let i=0;i<=bounds.length;++i){
-        const inside=i!==bounds.length&&view.intersectsBox(bounds[i]);
+        const inside=i!==bounds.length&&bounds[i]&&view.intersectsBox(bounds[i]);
         if(inside&&first===-1)first=i;
         else if(!inside&&first!==-1){
           const end=Math.min(i*stride,g.index.count);

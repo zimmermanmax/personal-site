@@ -1,9 +1,32 @@
 import * as THREE from 'three';
 
+// This is raw geometry data, in centimetres. It shares the axes of the
+// Blender captures but has reversed Z to run south to north through the room.
+export const reachUniforms={roomDistance:{value:null}};
+async function distanceField(small){
+ if(small)return null;
+ try{
+  const response=await fetch('./assets/light31/scatter.bin');
+  if(!response.ok)throw Error('Missing distance field');
+  let raw=new Uint8Array(await response.arrayBuffer());
+  if(raw[0]===31&&raw[1]===139){
+   const stream=new Blob([raw]).stream().pipeThrough(new DecompressionStream('gzip'));
+   raw=new Uint8Array(await new Response(stream).arrayBuffer());
+  }
+  if(raw.length!==108*78*101)throw Error('Incomplete distance field');
+  const tex=new THREE.Data3DTexture(raw,108,78,101);
+  tex.format=THREE.RedFormat;
+  tex.minFilter=tex.magFilter=THREE.LinearFilter;
+  tex.needsUpdate=true;
+  return tex;
+ }catch(err){console.warn('Using the room bounds for reflection parallax.',err);return null;}
+}
+
 // Six GGX integrals per viewpoint. Keep them as separate, padded patches in
 // log radiance so filtering cannot mix the poles or bleed across viewpoints.
 export async function radiance(small){
- const im=await new THREE.ImageLoader().loadAsync('./assets/light30/radiance.webp');
+ const [im,field]=await Promise.all([new THREE.ImageLoader().loadAsync('./assets/light30/radiance.webp'),distanceField(small)]);
+ reachUniforms.roomDistance.value=field;
  const c=document.createElement('canvas'), w=c.width=small?200:400, h=c.height=small?152:304;
  const ctx=c.getContext('2d',{willReadFrequently:true,alpha:false});
  const pixels=new Uint8Array(w*h*4*40);
@@ -67,6 +90,33 @@ vec3 reflectBox(vec3 p,vec3 r,vec3 lo,vec3 hi){
  vec3 t=(mix(lo,hi,step(vec3(0.),r))-p)/(r+mix(vec3(-.00001),vec3(.00001),step(vec3(0.),r)));
  return p+r*min(t.x,min(t.y,t.z));
 }
+#if defined(ROOM_DISTANCE) && !defined(WINDOW_PANE)
+uniform highp sampler3D roomDistance;
+// Reproject the linear-light probes onto nearby geometry as the eye moves.
+// For glass panes the higher-resolution mirror cameras have their own depth.
+vec3 roomParallax(vec3 p,vec3 ray,vec3 box,float rough){
+ float fade=smoothstep(.35,.52,rough);
+ fade=max(fade,smoothstep(4.25,6.5,distance(p,cameraPosition)));
+ if(fade>=1.||textureSize(roomDistance,0).x<2||p.z>-.04||p.z< -8.4||p.x<0.||p.x>9.)return box;
+ float end=distance(box,p),best=end;
+ // Integrate the chances of a nearby hit front-to-back. The gradient
+ // must turn down before accepting a hit. That avoids reflecting the
+ // same surface when the eye turns almost parallel to it.
+ float t=.10,clearance=0.,remaining=1.;
+ for(int i=0;i<8;i++){
+  if(t>=end||remaining<=0.)break;
+  vec3 point=(p+t*ray)/vec3(9.,6.5,-8.4);
+  float d=2.55*textureLod(roomDistance,point,0.).r;
+  float hit=smoothstep(0.,.014,clearance-d)*(1.-smoothstep(.023,.038+.012*(t-.10),d));
+  float weight=remaining*hit;
+  best-=(end-t)*weight;
+  remaining-=weight;
+  clearance=max(clearance,d);
+  t+=max(.10,.62*d);
+ }
+ return mix(box,p+ray*best,(1.-fade)*smoothstep(.0,.065,end-best));
+}
+#endif
 vec3 reflected(vec3 r,float rough){
  float lod=clamp((rough-.045)/.135,0.,1.)+clamp((rough-.18)/.13,0.,1.)
     +clamp((rough-.31)/.145,0.,1.)+clamp((rough-.455)/.185,0.,1.)+clamp((rough-.64)/.22,0.,1.);
@@ -77,6 +127,9 @@ vec3 reflected(vec3 r,float rough){
  vec3 e=vec3(0.);
  if(vestibule<1.&&porch<1.){
   vec3 hit=reflectBox(p,r,vec3(.25,.02,-8.415),vec3(9.015,6.24,-.04));
+  #if defined(ROOM_DISTANCE) && !defined(WINDOW_PANE)
+   hit=roomParallax(p,r,hit,rough);
+  #endif
   float high=smoothstep(2.64,3.98,p.y);
   if(high<1.)e=volumeLight(p,hit,false,f,a,b);
   if(high>0.)e=mix(e,volumeLight(p,hit,true,f,a,b),high);

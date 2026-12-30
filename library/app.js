@@ -1,3 +1,4 @@
+import {readGrade} from './develop.js';
 import * as THREE from 'three';
 import {readInterior,loadInterior} from './interior.js';
 import { EYE, places, stepPosition, floorAt, shelfAccess, shelfView, ladderView, setLadderY, getLadderY, configureNavigation, refreshMechanisms, validStandpoint, mechanismClear, ladderClear } from './navigation.js';
@@ -398,7 +399,7 @@ async function initialize(){
     renderer=new THREE.WebGLRenderer({canvas,antialias:true,powerPreference:'high-performance'});sizeRenderer();
     renderer.outputColorSpace=THREE.SRGBColorSpace;
     renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.12;
-    optics=createOptics(renderer);
+    const gradeLoad=renderer.extensions.has('EXT_color_buffer_float')?readGrade():null;
     scene=new THREE.Scene();scene.background=new THREE.Color(0x8e9a91);scene.fog=new THREE.FogExp2(0x8e9a91,.014);
     camera=new THREE.PerspectiveCamera(64,innerWidth/innerHeight,.022,130);scene.add(camera);
     // Clear only depth before drawing the book in hand. A nearby shelf,
@@ -410,7 +411,8 @@ async function initialize(){
     const outdoors=createWoodland(scene,release,ROOM_BASE);
     const interior=readInterior().then(meta=>loadInterior(meta,manifest,lightingRig,p=>{$('load-progress').value=12+64*p;}));
     books=createBooks(scene,catalog,layout);
-    const [inside,landscape]=await Promise.all([interior,outdoors,books.artwork.ready]);
+    const [inside,landscape]=await Promise.all([interior,outdoors,books.artwork.ready,gradeLoad]);
+    optics=createOptics(renderer);
     room=inside;displayPieces=room.getObjectByName('Signed basketball and Michigan State helmet');weather=landscape;scene.add(room);
     $('load-status').textContent='Settling the books on their shelves…';$('load-progress').value=92;
     hearthFire=createHearthFire(scene,room,{reducedMotion:reduced});hearthFire.light.castShadow=false;
@@ -427,9 +429,13 @@ async function initialize(){
     movingBooks=attachMovingBooks(books,manifest,mechanisms);
     configureNavigation(mechanisms,weather.surfaces);syncMovingParts();
     lightButton();setHour(hour);
+    if(window.self!==window.top&&parameters.get('compare')==='1'){
+      document.body.classList.add('quiet');
+      $('quiet').style.display='none';
+    }
     const openBook=selected;ready=true;
     if(!enterPlace(destination))enterPlace('entrance');
-    review.ready(renderer,()=>({feet:{...feet},camera:camera.position.toArray(),seated,ladderMode,ladderY:getLadderY(),dynamicResolution:optics.moving,samples:optics.count,mechanisms:{...mechanisms.current}}));
+    review.ready(renderer,()=>({feet:{...feet},camera:camera.position.toArray(),seated,ladderMode,ladderY:getLadderY(),dynamicResolution:optics.moving,samples:optics.count,renderScale:optics.scale,traceQuality:optics.quality,mechanisms:{...mechanisms.current}}));
     $('load-progress').value=100;$('loading').hidden=true;
     if(openBook!==null)selectBook(openBook);requestAnimationFrame(frame);
   }catch(error){console.error(error);$('loading-fire').hidden=true;$('load-status').textContent='The 3D room could not open on this device. You can still browse every book.';$('loading-search').hidden=false;$('find').style.zIndex='10';}
@@ -455,7 +461,7 @@ function frame(now){
     hearthFire.update(time);lightingRig.pulse.value=hearthFire.flicker.value;
     if(!detailView&&!trail&&!keys.size&&selected===null&&hoverDirty&&now-lastHover>130&&!drag){lastHover=now;hoverDirty=false;const index=pickBook();if(index!==hovered){hovered=index;canvas.style.cursor=index===null?'grab':'pointer';if(index===-1)toast('Climb the ladder',750);else if(index===-2||index===-3)toast(index===-2?'Look closer at the helmet':'Look closer at the signed basketball',950);else if(index!==null)toast(`${books.items[index].book.title} · Select to pick up`,600);}}
     reflectWindows(camera,now,lightingRig.dusk.value,selected,getLadderY(),mechanisms.current,mechanismMoved);
-    syncContext();if(now>hintUntil)$('hint').textContent='';optics.render(scene,camera,mechanismMoved||pieceMoved,selected,getLadderY());pieceMoved=false;
+    syncContext();if(now>hintUntil)$('hint').textContent='';optics.render(scene,camera,mechanismMoved||pieceMoved,selected,getLadderY(),lightingRig.dusk.value);pieceMoved=false;
     if(inspection){
       renderer.autoClear=false;renderer.clearDepth();renderer.render(bookScene,bookCamera);renderer.autoClear=true;
     }

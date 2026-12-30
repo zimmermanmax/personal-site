@@ -47,6 +47,8 @@ float deskBeam(vec2 q,vec2 extent,vec2 slope,float gap,float thickness,float sou
   vec2 across=vec2(-halfRay.y,halfRay.x);
   float invLength=inversesqrt(max(dot(across,across),1.e-9));
   float crossGap=(abs(dot(across,mid))-dot(abs(across),extent))*invLength;
+  // Straight up on a glossy cover there is no third separating axis.
+  if(dot(across,across)<1.e-9)crossGap=-1.;
   float sep=max(max(margin.x,margin.y),crossGap);
   float blur=.0022+source*(gap+.58*thickness);
   return 1.-smoothstep(-blur,blur,sep);
@@ -54,7 +56,9 @@ float deskBeam(vec2 q,vec2 extent,vec2 slope,float gap,float thickness,float sou
 
 // One visibility factor for ambient contact and one for each broad source.
 // Returned order: ambient, glazing, writing light, brass reading light.
-vec4 deskBookVisibility(vec3 p){
+vec4 deskBookVisibility(vec3 p,vec3 ray,float roughCone,out float reflectedView){
+  reflectedView=1.;
+  vec2 slope=ray.xz/max(.08,ray.y);
   vec4 shadow=vec4(0.);
   vec2 study=(vec2(4.73,-4.12)-p.xz)/max(.24,1.282-p.y);
   vec2 reading=(vec2(3.151,-3.022)-p.xz)/max(.18,1.110-p.y);
@@ -79,10 +83,22 @@ vec4 deskBookVisibility(vec3 p){
       deskBeam(q,extent,basis*vec2(.48,-1.03),gap,thickness,.81),
       deskBeam(q,extent,basis*study,gap,thickness,.385),
       deskBeam(q,extent,basis*reading,gap,thickness,.48));
+    // A reflected line can disappear under an overhanging case. Its
+    // penumbra widens with the lobe of the finish, even for a moving eye.
+    if(ray.y>.015){
+      float spread=.065+.76*roughCone/max(.25,ray.y);
+      float blocked=deskBeam(q,extent,basis*slope,gap,thickness,spread);
+      reflectedView=min(reflectedView,1.-.91*smoothstep(.015,.12,ray.y)*blocked);
+    }
     // Coincident shadows of stacked volumes share the same emitter.
     shadow=max(shadow,vec4(seat,beams));
   }
   return 1.-shadow;
+}
+
+vec4 deskBookVisibility(vec3 p){
+  float unused;
+  return deskBookVisibility(p,vec3(0.,-1.,0.),0.,unused);
 }
 
 vec3 deskShadow(vec3 p,float timeOfDay){
