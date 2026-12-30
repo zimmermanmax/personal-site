@@ -67,8 +67,8 @@ vec3 transmit(vec3 p,vec3 V,vec3 N,vec3 reflectedColor,float fresnel){
  vec3 axis=vec3(.990268,0.,.139173);
  float axial=dot(p-vec3(3.02727,.959282,-4.076762),axis);
  float barrel=1.-smoothstep(.475,.611,axial);
- float radius=lens?.18:mix(.0403,.1411,barrel);
- float path=(lens?.00285:.00132)/max(.55,-dot(bend,N));
+ float radius=lens?.18:mix(.04032,.14112,barrel);
+ float path=(lens?.00285:.001344)/max(.55,-dot(bend,N));
  vec3 tangent=bend-N*dot(bend,N);
  float cylinder=smoothstep(.033,.070,axial)*(1.-smoothstep(.462,.513,axial))+smoothstep(.603,.622,axial);
  if(!lens)tangent-=cylinder*axis*dot(axis,tangent);
@@ -93,17 +93,57 @@ vec3 transmit(vec3 p,vec3 V,vec3 N,vec3 reflectedColor,float fresnel){
  float rim=1.-incidence;
  float alignment=abs(dot(V,axis));
  float thickness=1.+.81*alignment*alignment*alignment+.69*rim*rim;
- // Aged glass loses more blue light. Keep the reading lenses clear.
- // A clear broadside view crosses thin walls. Along the long axis the
- // rays also traverse the heel and shoulder. At dusk, compensate for
- // indirect fill already included in both the scene and reflection field.
- vec3 density=lens?vec3(.042,.034,.031):mix(vec3(.304,.349,.437),vec3(.72,.781,.758),dusk);
- if(!lens)reflectedColor*=1.-.14*dusk;
+ // A thin, near-neutral wall. Visibility through this glass does not
+ // switch to an opaque dark tint at dusk. Retain the heavier heel, the
+ // curved shoulder and a longer path when viewed along the bottle axis.
+ float edge57=1.-smoothstep(.04,.42,incidence);
+ float heel57=1.-smoothstep(.016,.071,axial);
+ float mouth57=smoothstep(.659,.693,axial);
+ float weight57=1.+.63*edge57+.23*heel57+.48*mouth57;
+ vec3 density=lens?vec3(.042,.034,.031):vec3(.124,.144,.189)*weight57;
+ if(!lens)reflectedColor*=mix(.93,.739,dusk)*(1.-.279*edge57);
+ if(!lens)density*=1.-.21*dusk*barrel;
  through*=exp(-density*thickness);
  vec3 ray=reflect(-V,N);
  vec3 desk=normalize(vec3(4.73,1.24,-4.12)-p),side=normalize(vec3(3.15,1.10,-3.021)-p);
  float flash=pow(max(0.,dot(ray,desk)),239.)+pow(max(0.,dot(ray,side)),174.);
- reflectedColor+=vec3(1.,.622,.278)*flash*5.4;
+ if(lens){
+  reflectedColor+=vec3(1.,.622,.278)*flash*5.4;
+ }else{
+  // The two fabric diffusers spread their light over a much larger
+  // angle than the bare bulb. Only the lower opening returns a glint.
+  float rim57=1.-smoothstep(.43,.88,incidence);
+  vec2 lamp57=max(vec2(0.),vec2(dot(ray,desk),dot(ray,side)));
+  vec2 soft57=pow(lamp57,vec2(103.,70.));
+  float direct57=dot(soft57,vec2(.235,.142))+flash*.18;
+  reflectedColor+=vec3(1.,.58,.236)*direct57*(1.-.43*rim57);
+  // Project the reflected ray onto the real 750 mm picture-light
+  // strip. Integrate across the pixel to preserve a stable narrow line.
+  vec3 source57=vec3(.530,3.30452,-4.275)-p;
+  float cross57=length(ray.xy);
+  float depth57=dot(ray.xy,source57.xy)/max(.05,cross57*cross57);
+  float along57=source57.z-depth57*ray.z;
+  float offset57=dot(source57.xy,vec2(-ray.y,ray.x))/max(.21,cross57);
+  float width57=.00682;
+  float focus57=length(vec2(width57,.372*fwidth(offset57)));
+  float ends57=.013+.48*min(.44,fwidth(along57));
+  float cut57=1.-smoothstep(.294-ends57,.294+ends57,abs(along57));
+  float reed57=exp(-pow(abs(offset57)/focus57,2.))*cut57*width57/focus57;
+  float head57=smoothstep(.19,.67,cross57)*smoothstep(.04,.75,depth57);
+  reflectedColor+=vec3(1.,.815,.646)*reed57*head57*48.;
+  // A second glint travels over the rounded heel when it faces the
+  // hearth. Its projection moves with the normal, including at the neck.
+  vec3 log57=vec3(.406,.404,-4.275)-p;
+  float reach57=dot(log57,ray);
+  vec3 miss57=log57-ray*reach57;
+  vec2 size57=vec2(.074,.157);
+  vec2 span57=.46*fwidth(miss57.yz);
+  vec2 softH57=sqrt(size57*size57+span57*span57);
+  vec2 tap57=miss57.yz/softH57;
+  float spark57=exp(-dot(tap57,tap57))*smoothstep(.7,2.,reach57);
+  float fire57=spark57*(size57.x*size57.y)/(softH57.x*softH57.y);
+  reflectedColor+=vec3(1.,.357,.098)*fire57*(19.+27.*rim57)*clamp(pulse,.68,1.43);
+ }
  float reflectance=clamp(fresnel+.024*rim*rim,.041,.98);
  reflectance=mix(reflectance,.96,internal);
  return mix(through,reflectedColor,reflectance);

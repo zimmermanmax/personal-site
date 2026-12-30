@@ -5,7 +5,7 @@ import { stampLight } from './book-light.js';
 // At most three local sheets are resident. One batch covers an entire row,
 // with every volume still independently removable, including on the door.
 import * as THREE from 'three';
-import { nativeFold, exposed, enrich } from './binding-tools.js';
+import { nativeFold, exposed, enrich, mark56, nearMarks56 } from './binding-tools.js';
 import { closeJacket } from './shelf-press.js';
 
 // Catalog ID, sheet dimensions and the padded front's inner rectangle.
@@ -37,11 +37,12 @@ const loader=new THREE.TextureLoader();
 const baseline=new THREE.Matrix4();
 
 function printRow(run,texture){
+  const marked=nearMarks56(texture,run);
   const p=[],n=[],uv=[],local=[],color=[],indices=[],cases=[],dye=[],shadow=[];
   const ranges=[],t=new THREE.Vector3(),q=new THREE.Quaternion(),center=new THREE.Vector3();
   for(const [col,s] of run.entries()){
     const g=nativeFold(s),a=g.attributes,count=a.position.count,start=indices.length,base=p.length/3;
-    const ink=new THREE.Color(s.print.color);
+    const ink=new THREE.Color(s.print.color),seal=marked?mark56(s):0;
     q.copy(s.pose).multiply(flip);center.fromArray(s.p);
     for(let j=0;j<count;j++){
       t.fromBufferAttribute(a.position,j).applyQuaternion(q).add(center);p.push(t.x,t.y,t.z);
@@ -51,7 +52,7 @@ function printRow(run,texture){
       local.push(u,v);
       color.push(a.color.getX(j),a.color.getY(j),a.color.getZ(j));
       dye.push(ink.r,ink.g,ink.b);
-      cases.push(s.print.finish,0,s.width,s.height);
+      cases.push(s.print.finish,seal,s.width,s.height);
       shadow.push(...s.blocks);
     }
     for(const k of g.index.array)indices.push(base+k);
@@ -71,7 +72,7 @@ function printRow(run,texture){
       roughnessFactor=coverKind<.5?.60:coverKind<1.5?.72:coverKind<2.5?.83:.555;`);
   };
   material.customProgramCacheKey=()=> 'close-spine';
-  enrich(material,{spine:true,near:true});
+  enrich(material,{spine:true,near:true,marked});
   const mesh=new THREE.Mesh(geometry,material);
   mesh.receiveShadow=true;mesh.name='Close bindings | '+run[0].shelfId;
   mesh.matrixAutoUpdate=false;

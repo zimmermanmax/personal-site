@@ -8,7 +8,7 @@ const resetSpines=new Set(["s0","s1","s10","s12","s13","s14","s15","s16","s17","
 // The catalogue stays untouched. Measured poses and the set-back of every piece
 // come from the held library scene. Paint is indexed by ID, never by title.
 import * as THREE from 'three';
-import { enrich, caseAttributes, jacketGeometry, profile } from './binding-tools.js';
+import { enrich, caseAttributes, jacketGeometry, profile, roomMarks56, heldMark56 } from './binding-tools.js';
 import { PRESS, DESK_UV } from './binding-index.js';
 
 const ASSETS='./assets/bindings-v28/';
@@ -56,6 +56,7 @@ function loadSheet(name,fallback){
       const ctx=c.getContext('2d');ctx.imageSmoothingQuality='high';ctx.drawImage(t.image,0,0,c.width,c.height);
       t.image=c;t.needsUpdate=true;
     }
+    if(name==='spines')roomMarks56(t,lowMemory);
     t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=lowMemory?4:8;
     return t;
   });
@@ -93,6 +94,7 @@ export async function detailTile(role,index,high){
   const canvas=document.createElement('canvas');
   canvas.width=Math.round(box[2]);canvas.height=Math.round(box[3]);
   canvas.getContext('2d').drawImage(image,...box,0,0,canvas.width,canvas.height);
+  if(high&&role==='spines')heldMark56(canvas,index);
   return canvas;
 }
 function pressMaterial(map,spine,plate=false){

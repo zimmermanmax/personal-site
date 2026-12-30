@@ -505,6 +505,178 @@ vec3 casement46(vec4 frame,float z){
  if(anchor.y>.139)replace*=0.55;
  return mix(frame.rgb,support.rgb,clamp(replace,0.,1.));
 }
+#define MAGNIFIER56
+#define BARREL56
+#define FRAME56
+// Recover geometric coverage only at a verified opaque silhouette. All
+// supporting light belongs to this exposure. No samples cross a raised band.
+bool owns56(vec2 cell,mat3 basis,vec3 eye,vec4 profile,vec2 along,bool inside){
+ vec2 uv=cell*px;
+ if(any(lessThanEqual(uv,vec2(0.)))||any(greaterThanEqual(uv,vec2(1.))))return false;
+ float depth=distanceAt(uv);
+ vec3 ray=basis*paneRay46(uv);
+ vec3 hit=eye+ray*depth;
+ vec2 radial=hit.xy-profile.xy;
+ bool round56=profile.w==0.;
+ float tolerance=.000117+.000005*depth*depth;
+ if(inside){
+  if(hit.z<along.x||hit.z>along.y)return false;
+  if(round56)return abs(length(radial)-profile.z)<tolerance;
+  float bevel=profile.z>.06?.008:.006;
+  vec2 rim=abs(radial)-profile.zw+bevel;
+  float contour=max(rim.x,rim.y)+.414213562*max(0.,min(rim.x,rim.y))-bevel;
+  return abs(contour)<tolerance+.00084;
+ }
+ float projected=dot(profile.xy-eye.xy,ray.xy)/max(.000001,dot(ray.xy,ray.xy));
+ float axial=eye.z+ray.z*projected;
+ if(axial<along.x||axial>along.y)return false;
+ return round56?depth>projected+.011:hit.y>profile.y+.082;
+}
+vec3 rim56(vec4 frame,mat3 basis,vec3 eye,vec3 ray,vec4 profile,vec2 along,vec2 inward){
+ float d=dot(inward,ray.xy);
+ vec2 slope=2.*px*lens*vec2(dot(inward,(basis*worldAxes[0]).xy),dot(inward,(basis*worldAxes[1]).xy));
+ vec2 w=abs(slope);
+ float major=max(w.x,w.y),minor=min(w.x,w.y);
+ if(major<1.e-9||abs(d)>=major+minor)return frame.rgb;
+ float b=minor/major,s=d/major;
+ float tail=max(0.,.5*(1.+b)-abs(s));
+ float area=abs(s)<=.5*(1.-b)?.5+s:.5+sign(s)*(.5-.5*tail*tail/max(b,1.e-7));
+ vec2 pos=at/px,part=fract(pos-.5),lo=pos-part;
+ float base=d-dot(part,slope);
+ vec4 sides=step(vec4(0.),base+vec4(0.,slope.x,slope.y,slope.x+slope.y));
+ float weight=mix(mix(sides.x,sides.y,part.x),mix(sides.z,sides.w,part.x),part.y);
+ float change=area-weight;
+ if(abs(change)<.0001)return frame.rgb;
+ if(!owns56(lo,basis,eye,profile,along,sides.x>.5)
+  ||!owns56(lo+vec2(1.,0.),basis,eye,profile,along,sides.y>.5)
+  ||!owns56(lo+vec2(0.,1.),basis,eye,profile,along,sides.z>.5)
+  ||!owns56(lo+vec2(1.),basis,eye,profile,along,sides.w>.5))return frame.rgb;
+ bool wood=change>0.;
+ vec2 cell=floor(pos)+.5;
+ float wanted=wood?1.:-1.;
+ float residual=wanted*(d+dot(cell-pos,slope));
+ if(residual<=0.){
+  vec2 step56=w.x>=w.y?vec2(sign(slope.x),0.):vec2(0.,sign(slope.y));
+  cell+=wanted*step56*(floor(-residual/major)+1.);
+ }
+ if(!owns56(cell,basis,eye,profile,along,wood))return frame.rgb;
+ vec4 support=textureLod(lightMap,cell*px,0.);
+ if(support.a<.995)return frame.rgb;
+ float replacement=abs(change)/(wood?1.-weight:weight);
+ // The curve is a polygonal light boundary. When the measured
+ // worst-case contour difference spans part of a pixel, retain the
+ // matching fraction of the rasterized outline to avoid overshoot.
+ float section56=dot(profile.xy-eye.xy,ray.xy)/max(.00001,dot(ray.xy,ray.xy));
+ float footprint56=major*section56/max(.00001,length(inward));
+ bool curved56=profile.w==0.;
+ float error56=curved56?.000068:.000568;
+ float limit56=1.-smoothstep(.074,.252,error56/max(footprint56,.00001));
+ if(!curved56){
+  // The light transmitted at the rear arris has passed both pane
+  // interfaces. Its silhouette has less contrast at grazing incidence.
+  vec2 axis56=vec2(ray.y,-ray.x);
+  float side56=sign(dot(profile.xy-eye.xy,axis56));
+  bool behind56=side56*axis56.y<0.;
+  float cosine56=abs(ray.y)*inversesqrt(dot(ray,ray));
+  limit56*=mix(.42,1.,cosine56)*(behind56?.55:1.);
+ }
+ return mix(frame.rgb,support.rgb,clamp(replacement,0.,1.)*limit56);
+}
+vec3 edge56(vec4 frame,float z){
+ if(frame.a<.995)return frame.rgb;
+ vec3 r=paneRay46(at);
+ mat3 basis=mat3(1.);
+ vec3 eye=vec3(0.),ray=vec3(0.);
+ vec4 profile=vec4(0.);
+ vec2 inward=vec2(0.),along=vec2(0.);
+ bool selected56=false;
+#ifdef MAGNIFIER56
+ // Circular sections surveyed on the tilted finderscope and main barrel.
+ vec3 o=worldEye-vec3(5.18,4.57,-2.39);
+ vec3 close56=o+r*clamp(-dot(o,r)/dot(r,r),0.,z);
+ if(dot(close56,close56)<.262144){
+  basis=mat3(1.,0.,0.,0.,.906307787,.422618262,0.,.422618262,-.906307787);
+  eye=basis*worldEye;ray=basis*r;
+  float q=dot(ray.xy,ray.xy);
+  if(q>.0001){
+   vec2 target=vec2(5.116,3.19869)-eye.xy;
+   float t=dot(target,ray.xy)/q;
+   float section=eye.z+t*ray.z;
+   float delta=abs(length(target-t*ray.xy)-.014);
+   if(t>.022&&t<z+.025&&section>3.906&&section<4.190&&delta<.012*t){
+    profile=vec4(5.116,3.19869,.014,0.);
+    along=vec2(3.906,4.190);
+    selected56=true;
+   }
+#ifdef BARREL56
+   if(!selected56){
+    target=vec2(5.18,3.13614)-eye.xy;
+    t=dot(target,ray.xy)/q;
+    section=eye.z+t*ray.z;
+    bool brass56=section>4.2118;
+    float radius=brass56?.057:.055;
+    delta=abs(length(target-t*ray.xy)-radius);
+    if(t>.022&&t<z+.064&&section>3.874&&section<4.443&&delta<.012*t){
+     // The collars really do eclipse the tube at close range.
+     // Exclude their end faces, joins and independent highlights.
+     along=brass56?vec2(4.2118,4.443):section<4.035?vec2(3.874,4.029):
+           section<4.15?vec2(4.044,4.143):vec2(4.158,4.197);
+     profile=vec4(5.18,3.13614,radius,0.);
+     selected56=section>along.x&&section<along.y;
+    }
+   }
+#endif
+   if(selected56){
+    float ds=dot(target,target),rr=profile.z*profile.z;
+    if(ds<=rr)return frame.rgb;
+    float side=sign(target.x*ray.y-target.y*ray.x);
+    inward=(target*profile.z+vec2(target.y,-target.x)*(side*sqrt(ds-rr)))/ds;
+   }
+  }
+ }
+#endif
+#ifdef FRAME56
+ // First unobstructed opening in the two glass walls. Each finite
+ // section is trimmed at the sill, transom and neighbouring shoulders.
+ if(!selected56&&worldEye.x<8.94&&worldEye.z> -8.34){
+  float north=r.z<-.001?(-8.4-worldEye.z)/r.z:1.e5;
+  float east=r.x>.001?(9.-worldEye.x)/r.x:1.e5;
+  float t=min(north,east);
+  if(t>z+.32||t<.01)return frame.rgb;
+  bool front=north<east;
+  basis=front?mat3(1.,0.,0.,0.,0.,1.,0.,-1.,0.):mat3(0.,1.,0.,0.,0.,1.,-1.,0.,0.);
+  eye=basis*worldEye;ray=basis*r;
+  vec3 surface=eye+ray*t;
+  float pitch=front?1.8:2.1;
+  if(surface.z<.025||surface.z>6.093||surface.x<.011||surface.x>(front?8.99:8.39))return frame.rgb;
+  float post=pitch*floor(surface.x/pitch+.5);
+  float postGap=abs(surface.x-post);
+  float rail=surface.z<1.65?.1:3.2;
+  float railGap=abs(surface.z-rail);
+  bool horizontal=railGap<postGap;
+  if(horizontal){
+   float start56=pitch*floor(surface.x/pitch);
+   along=vec2(start56+.061,start56+pitch-.061);
+   profile=vec4(rail,front?8.39986:9.,.06994,front?.05991:.06019);
+   basis=mat3(basis[0].zyx,basis[1].zyx,basis[2].zyx);
+   eye=eye.zyx;ray=ray.zyx;
+  }else{
+   along=surface.z<3.2?vec2(.173,3.126):vec2(3.274,6.086);
+   profile=vec4(post,front?8.39986:9.,.055,front?.05502:.05516);
+  }
+  vec2 tangent=vec2(ray.y,-ray.x),a=abs(tangent);
+  vec2 leg=a.x>.414213562*a.y?(a.y>.414213562*a.x?vec2(.707106781):vec2(1.,0.)):vec2(0.,1.);
+  vec2 shape=profile.zw-(horizontal?.008:.006)*(1.-leg);
+  float direction=sign(dot(profile.xy-eye.xy,tangent));
+  vec2 anchor=profile.xy-direction*sign(tangent)*shape;
+  vec2 offset=anchor-eye.xy;
+  inward=vec2(offset.y,-offset.x)*direction;
+  selected56=true;
+ }
+#endif
+ return selected56?rim56(frame,basis,eye,ray,profile,along,inward):frame.rgb;
+}
+
 #endif
 vec3 plankLight(vec3 c,vec3 direct,float depth){
  vec3 eyeRay=worldAxes*vec3((2.*centre(at)-1.+shift)*lens,-1.);
@@ -1056,6 +1228,7 @@ void main(){
 
  #ifdef MOVING
   if(history.x>=.9999&&history.y<.5)frame.rgb=casement46(frame,z);
+  if(history.x>=.9999&&history.y<.5&&history.z<.5)frame.rgb=edge56(frame,z);
  #endif
  vec3 c=frame.rgb;
  #ifdef TRACING

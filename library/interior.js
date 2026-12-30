@@ -7,6 +7,7 @@ import {deskShadow} from './desk-shadow.js';
 import {transmission,lensCode} from './transmission.js';
 import {radiance,reflectedLight,reachUniforms} from './probe.js';
 import {paneData,panesGLSL} from './panes.js';
+import {winterLens53 as stringExposure56} from './snow-material.js';
 const desk=deskShadow();
 const base='./assets/walk28/', local='./assets/room29/';
 async function read(name){
@@ -339,6 +340,19 @@ vec2 mapped(vec3 p,vec3 n){
  vec3 r=abs(n);if(r.x>r.y&&r.x>r.z)return p.zy;
  return r.y>r.z?p.xz:p.xy;
 }
+// The original 9.8 mm wide meridian lies on a 363 mm radius torus.
+// Intersect a ray from the printed paper with its supporting sphere.
+// A finite emitter spreads the cast shadow over the 23 mm air gap.
+float meridian56(vec3 centre,vec3 toward,float angle,float span){
+ vec3 ray=normalize(toward);
+ float near56=dot(centre,ray);
+ float path56=sqrt(max(.00001,.363*.363-dot(centre,centre)+near56*near56))-near56;
+ float gap56=abs(dot(centre+ray*path56,vec3(.8617544,-.3987475,.3136555)));
+ float blur56=max(.0006,path56*angle+.41*span);
+ float width56=.00491+blur56;
+ return (1.-smoothstep(max(0.,.00491-blur56),width56,gap56))
+        *min(1.,.00615/blur56)*smoothstep(-.009,.104,near56);
+}
 float footprintShade(vec2 floorXY,vec4 bounds,vec4 tile){
  vec2 st=(floorXY-bounds.xy)/bounds.zw;
  if(min(st.x,st.y)<.001||max(st.x,st.y)>.999)return 1.;
@@ -538,6 +552,33 @@ float ballFinish(vec3 p,vec2 uv,vec3 localP,inout vec3 col,inout vec3 N,inout fl
 
 ${desk.glsl}
 ${surveyCode}
+// The original noise was evaluated on local coordinates before the
+// furniture groups were rotated and translated into the room.
+float solid57(vec3 q){
+ return textureLod(indirectMap,q/vec3(184.,198.,86.),0.).a;
+}
+vec2 sawn57(vec2 uv, float level){
+ // Independent scales across the grain. Each edge has its neighbour's
+ // guard texel for bilinear interpolation between consecutive strips.
+ float rows=1024.*exp2(-level);
+ float strips=max(1.,rows*(1./128.));
+ float first=32.-4.*strips+max(0.,level-3.)*2.;
+ float y=min(.999999,uv.y)*rows;
+ float tile=floor(y/128.);
+ vec3 sample57=vec3(clamp(128.*uv.x,.5,127.5),65.+y-128.*tile,first+tile+.5);
+ return vec2(solid57(sample57),solid57(sample57+vec3(0.,0.,strips)));
+}
+vec2 turned57(vec2 local,vec2 span){
+ vec2 uv=clamp(local*(1./.48)+.5,0.,1.);
+ float lod=clamp(log2(max(1.,max(span.x*128.,span.y*1024.)*(.76/.48))),0.,4.999);
+ float j=floor(lod);
+ return mix(sawn57(uv,j),sawn57(uv,j+1.),lod-j);
+}
+vec2 hideMount57(vec3 p){
+ // Local x and y of the 129.8 degree reading chair and its upholstery.
+ vec2 d=vec2(p.x-2.57,-p.z-2.51);
+ return vec2(dot(d,vec2(-.640110,-.768284)),dot(d,vec2(.768284,-.640110)));
+}
 float specular(vec3 N,vec3 V,vec3 L,float rough){
  float p=2./max(.0038,rough*rough)-2.;
  return pow(max(0.,dot(N,normalize(V+normalize(L)))),max(p,1.0))*(p+2.)*.035;
@@ -701,8 +742,16 @@ vec3 deskLines(vec3 p,vec3 N,vec3 span){
  }
  return vec3(1.)-min(1.,dark)*vec3(.708,.762,.794)+min(1.,light)*1.94*vec3(.98,.94,.768);
 }
+uniform float stringExposure56;
+// Integral over the detector square cut by one projected straight edge.
+float stringArea56(float dist,vec2 span){
+ float major=max(.0000001,max(span.x,span.y)),b=min(span.x,span.y)/major;
+ float x=dist/major,t=max(0.,.5*(1.+b)-abs(x));
+ return abs(x)<=.5*(1.-b)?.5+x:.5+sign(x)*(.5-.5*t*t/max(b,1.e-7));
+}
 void main(){
- vec3 deskFootprint=abs(dFdx(vP))+abs(dFdy(vP));
+ vec3 dx56=dFdx(vP),dy56=dFdy(vP);
+ vec3 deskFootprint=abs(dx56)+abs(dy56);
  vec3 p=vP,N=normalize(vN)*(gl_FrontFacing?1.:-1.),V=normalize(cameraPosition-p);
  int k=int(vKind+.5);float r=clamp(vStyle.r,.105,.98),metal=vStyle.g,seed=vStyle.w,axis=vStyle.b*255.;
  vec3 col=vMatter;
@@ -1001,6 +1050,63 @@ void main(){
  else if(k==7){shelfSurface41(p,N,col,r,nudge);}
  else if(k==10){col*=.53+marble(xy*130.);}
  else if(k==12){col=vec3(.825,.856,.918);}
+ // The drum table is from one 478 mm board. The origin and cut belong to
+ // that board, so the close grain does not turn with the undercut edge.
+ vec2 drum57=vec2(p.x-3.078,-p.z-3.065);
+ bool top57=k==2&&p.y>.5759&&p.y<.640&&abs(vStyle.r-.4)<.0017&&dot(drum57,drum57)<.240*.240&&vMatter.r<.090;
+ if(top57){
+  vec2 ring57=turned57(drum57,deskFootprint.xz);
+  if(ring57.x<.992){
+   float heart57=ring57.x;
+   float low57=smoothstep(.18,.38,heart57);
+   float high57=smoothstep(.38,.61,heart57)*(1.-smoothstep(.61,.80,heart57));
+   float grain57=(.37+.63*low57+1.21*high57)/1.556;
+   float pore57=.28+.57*smoothstep(.19,.43,ring57.y)+.15*smoothstep(.43,.72,ring57.y);
+   float cut57=(.63+.37*pore57)*grain57;
+   float crown57=smoothstep(.600,.637,p.y);
+   vec3 oil57=vMatter*vec3(.789,.878,.87)*mix(1.,cut57,.715);
+   col=mix(col,oil57,.25+.737*crown57);
+   float sheen57=.49-.155*smoothstep(.21,.70,heart57);
+   r=mix(r,sheen57,.485*crown57);
+   nudge*=1.-.89*crown57;
+  }
+ }
+ // The 86 mm celadon body and handle are separate pieces of clay. Keep
+ // the bone ring, hand-pulled handle and coffee on their own materials.
+ vec2 dMug57=vec2(p.x-2.977,-p.z-3.157);
+ bool cup57=k==0&&abs(vStyle.r-.23137)<.0017&&vMatter.g>.125&&vMatter.r<.04&&dot(dMug57,dMug57)<.044*.044&&p.y>.6431&&p.y<.735;
+ bool drink57=k==0&&abs(vStyle.r-.11373)<.0017&&dot(dMug57,dMug57)<.038*.038&&abs(p.y-.72013)<.00079;
+ if(cup57){
+  vec2 clay57=vec2(dot(dMug57,vec2(-.986972,.160890)),dot(dMug57,vec2(-.160890,-.986972)));
+  vec3 q57=vec3(clay57/.092+.5,(p.y-.6423)/.094);
+  float kiln57=solid57(clamp(q57*40.,.5,39.5)+vec3(64.,0.,0.));
+  if(kiln57<.992){
+   float jade57=smoothstep(.46,.71,kiln57);
+   float base57=smoothstep(.23,.46,kiln57);
+   float resolve57=1.-smoothstep(.004,.012,footprint);
+   vec3 colour57=mix(vec3(.21,.254,.27),vec3(.794,.856,.904),base57);
+   colour57=mix(colour57,vec3(2.195,2.005,1.914),jade57);
+   col*=mix(vec3(1.),colour57,.54+.46*resolve57);
+   r=.266-.062*jade57+.013*(.5-marble(p.xy*425.))*resolve57;
+  }
+ }
+ // Object-space stains on the saddle and exterior shell share the
+ // upholstery coordinate system of the swept leather and its buttons.
+ bool leather57=k==4&&p.y>.125&&p.y<1.162&&abs(p.x-2.566)<.609&&abs(p.z+2.52)<.624&&abs(vStyle.r-.4)<.0017;
+ if(leather57){
+  vec2 seat57=hideMount57(p);
+  vec3 local57=(vec3(seat57,p.y)+vec3(.54,.54,-.04))/vec3(1.08,1.11,1.16);
+  float tan57=solid57(clamp(local57*64.,.5,63.5));
+  if(tan57<.992){
+   bool inside57=vMatter.r>.131;
+   float vat57=smoothstep(.44,.68,tan57)*(1.-smoothstep(.68,.89,tan57));
+   float deep57=smoothstep(.14,.44,tan57);
+   float stain57=(.263+.737*deep57+vat57*(inside57?1.22:.933));
+   float bloom57=stain57/(inside57?1.228:1.167);
+   col*=mix(1.,bloom57,inside57?.268:.604);
+   r=clamp(r+.021*(1.-bloom57),.308,.652);
+  }
+ }
  // Local finishes on the small furnishings, in the same metres as the
  // contact maps. Keep the casework, floors and wall materials untouched.
  bool tea=all(lessThan(abs(p-vec3(6.397,.56,-6.124)),vec3(.302,.0848,.219)));
@@ -1057,7 +1163,9 @@ void main(){
   // band on the curved paper, strongest just below the frame.
   float band=1.-smoothstep(.009,.065,abs(p.y-.977));
   float fibre=marble((p.xy+vec2(.47,.81)*p.z)*148.)-.5;
-  col*=(1.-.23*band)*(1.+.13*fibre*nearDetail);
+  // The scanned visibility already includes most of the horizon ring.
+  // Keep the soft lower penumbra and the original filtered paper texture.
+  col*=(1.-.23*band*mix(.45,.046,smoothstep(.958,.996,p.y)))*(1.+.13*fibre*nearDetail);
   r=.49+.08*fibre*nearDetail;
  }
  // The four split billets sit in a carrier, its open end rotated by
@@ -1593,7 +1701,186 @@ void main(){
    diffuse*=1.+.042*smoothstep(.51,.986,receivingNormal.y);
   }
  }
+ // Reflected parchment around the local opal light. Project its 42-fold
+ // frustum onto the hemisphere about the reflected view direction.
+ if(leather57||top57||cup57||drink57){
+  vec3 aim57=normalize(readingL);
+  float distance57=max(.12,length(readingL));
+  float spread57=clamp(r*r*.82,.025,.29);
+  vec3 line57=reflect(-V,receivingNormal);
+  float forward57=max(dot(line57,aim57),0.);
+  vec3 crossing57=(line57-forward57*aim57)*distance57;
+  float softness57=distance57*spread57;
+  float radius57=.155+.035*aim57.y;
+  float onShade57=forward57*forward57*(1.-smoothstep(radius57-softness57,radius57+softness57,length(crossing57)));
+  float narrow57=radius57*radius57/(radius57*radius57+softness57*softness57);
+  float incidence57=smoothstep(-.14,.39,dot(receivingNormal,aim57));
+  float hem57=onShade57*incidence57*narrow57;
+  float oil57=leather57?.157:drink57?.38:cup57?.20:.14;
+  specL+=vec3(.994,.512,.198)*hem57*(.26+oil57*1.82)*(.32+.68*keyLight.b);
+  if(leather57){
+   // Floor return along the seat edges. Reflect the diffuse bay
+   // through the narrow horizon visible to the curved back.
+   float grazing57=pow(1.-nv,2.);
+   float turn57=smoothstep(-.245,.78,receivingNormal.x);
+   float canopy57=smoothstep(.7,1.16,p.y);
+   float rim57=grazing57*(.3+.7*canopy57)*turn57;
+   vec3 west57=mix(vec3(.34,.194,.085),vec3(.24,.106,.053),dusk);
+   specL+=sky*day*rim57*.085*max(.24,vAccess.g);
+   diffuse*=1.+.085*turn57*grazing57;
+   diffuse+=west57*col*(1.-ao)*.46;
+   if(vMatter.r<=.131){
+   // Diffuse reflection from the front panel on the splayed lower
+   // back, and cooler illumination on the opposite shoulder.
+   float lift57=smoothstep(-.48,.63,-receivingNormal.z);
+   float gather57=smoothstep(.102,.65,1.-vAccess.r);
+   float crown57=smoothstep(.30,.86,p.y);
+   diffuse*=.965+.059*lift57+.042*grazing57+.038*crown57-.022*turn57;
+   diffuse+=west57*col*gather57*1.47;
+   specL+=vec3(.019,.013,.0075)*grazing57*lift57*ao;
+   }
+  }
+  if(top57){
+   float crown57=smoothstep(.549,.934,receivingNormal.y);
+   // The brass foot is local, with an 89 mm outer radius and 13 mm rim.
+   vec2 back57=p.xz-vec2(3.151,-3.022);
+   float tilt57=max(.046,line57.y);
+   vec2 hit57=back57*tilt57+line57.xz*.022;
+   float footprint57=.007+.022*spread57;
+   float bronze57=1.-smoothstep(.080*tilt57-footprint57,.087*tilt57+footprint57,length(hit57));
+   specL=mix(specL,vec3(.43,.204,.049),bronze57*crown57*.59);
+   // Diffuse return below the reading light's base. The cut edge sees less
+   // of the reflector than the upward-facing end grain.
+   float vertical57=max(0.,dot(receivingNormal,aim57));
+   vec3 return57=vec3(1.24,.72,.31)*col;
+   diffuse*=mix(.879,1.004,crown57)*(.856+.205*nv);
+   diffuse+=return57*(1.-vAccess.r)*(.758+.803*crown57);
+   specL*=.727+.246*nv;
+   diffuse+=col*(1.-vertical57)*crown57*.21;
+  }
+  if(cup57||drink57){
+   float skirt57=smoothstep(-.66,.18,receivingNormal.y);
+   vec3 glint57=vec3(.95,.555,.32)*hem57*.34;
+   specL+=glint57*skirt57*(.46+1.22*edge);
+   if(cup57){
+    float lip57=smoothstep(.23,.836,receivingNormal.y);
+    diffuse*=.919+.324*lip57;
+    diffuse+=col*vec3(1.96,.86,.53)*(1.-vAccess.r)*.197;
+   }
+  }
+ }
+ // The narrow veneer is 1.012 mm above the top. Project all transverse
+ // footprints to its true height, including the visible walnut in the gap.
+ // Keep the highlights, clock, playing grid and sides on their own surfaces.
+ if(chess&&stringExposure56>.5&&(k==0||k==2)&&p.y>.74994&&p.y<.75105&&V.y>.042
+    &&receivingNormal.y>.99&&(abs(vStyle.r-.4)<.0017||abs(vStyle.r-.34117647)<.0017)){
+  vec2 run56=V.xz/V.y;
+  vec2 q56=p.xz-vec2(2.65,-6.95)+run56*(.751006-p.y);
+  vec2 u56=abs(q56);
+  float rad56=max(u56.x,u56.y);
+  bool string56=k==0&&vMatter.r>.38;
+  bool bed56=k==2&&vMatter.r<.16&&max(square55.x,square55.y)>.28015;
+  if((string56||bed56)&&abs(rad56-.299)<.026&&min(u56.x,u56.y)<.296){
+   bool across56=u56.x>u56.y;
+   vec2 row56=across56?vec2(1.,0.):vec2(0.,1.);
+   float slope56=dot(row56,run56);
+   vec2 pitch56=abs(vec2(dot(row56,dx56.xz)-slope56*dx56.y,dot(row56,dy56.xz)-slope56*dy56.y));
+   pitch56*=clamp((cameraPosition.y-.751006)/max(.0005,cameraPosition.y-p.y),.98,1.02);
+   float width56=max(pitch56.x,pitch56.y);
+   float k56=smoothstep(.00037,.00165,width56);
+   float area56=clamp(stringArea56(rad56-.2975,pitch56)-stringArea56(rad56-.3005,pitch56),0.,1.);
+   float fraction56=(string56?1.-area56:area56)*k56*1.0;
+   if(fraction56>.0001){
+    // Retain the surveyed colour of each leg. Pigment in the packed
+    // mesh is gamma-two. Use the existing lighting at the supporting point.
+    vec3 bright56=across56?(q56.x<0.?vec3(170.,145.,108.):vec3(176.,150.,112.)):
+                            (q56.y<0.?vec3(173.,147.,110.):vec3(174.,148.,111.));
+    vec3 bedColour56=mix(vec3(58.,40.,28.),vec3(91.,60.,37.),smoothstep(.295,.302,rad56));
+    vec3 adjacent56=(string56?bedColour56:bright56)/255.;
+    adjacent56*=adjacent56;
+    adjacent56*=string56?vec3(.866,.946,.981):vec3(1.11,1.22,1.244);
+    vec3 received56=light*ao*bounceGain(p,receivingNormal,string56?2:0);
+    diffuse=mix(diffuse,received56*adjacent56,fraction56);
+   }
+  }
+ }
  float brassFactor=mix(1.,.72,smoothstep(.43,.91,metal));
+ if(k==16){
+  // The paper changes from an open upper hemisphere to one receiving
+  // indirect light off the furniture. Keep this separate from the room
+  // bounce field which does not include the printed map.
+  vec3 centre56=p-vec3(3.75,.99,-5.2);
+  vec3 pole56=normalize(centre56);
+  vec2 openings56=normalize(normalize(north.xz)+.741*normalize(east.xz));
+  float aperture56=smoothstep(-.49,.32,dot(openings56,pole56.xz));
+  float sky56=smoothstep(.195,.84,pole56.y);
+  float shoulder56=1.-smoothstep(.023,.177,pole56.y);
+  float upper56=.199+.524*sky56+.132*shoulder56;
+  upper56-=aperture56*mix(.793,.612,dusk)*(1.-.119*sky56);
+  float above56=smoothstep(-.072,.018,p.y-.985);
+  float lower56=mix(-.961-.475*aperture56,-.655-.037*aperture56,dusk);
+  lower56+=.226*smoothstep(.48,.94,-pole56.y);
+  // Study-light return from the underside of the 49 mm walnut rail.
+  float side56=1.-smoothstep(.029,.159,abs(centre56.y+.016));
+  lower56+=.208*dusk*side56;
+  float gain56=exp2(mix(lower56,upper56,above56));
+  vec3 ground56=mix(vec3(1.048,.98,.755),vec3(1.038,.983,.827),dusk);
+  vec3 tint56=mix(ground56,mix(vec3(1.046,.991,.835),vec3(.979,1.025,1.123),sky56),above56);
+  // The hemisphere facing both windows receives cooler daylight. At
+  // glancing angles keep more of the skylight and less warm wood return.
+  float window56=aperture56*(1.-dusk)*(.99-.53*sky56);
+  tint56+=mix(vec3(-.036,.044,.247),vec3(-.108,.013,.214),above56)*window56;
+  diffuse*=gain56*tint56;
+  specL*=mix(.47,.956,above56);
+  // Preserve the measured diffuse contact at the meridian. Only the
+  // glossy component needs the additional occlusion of the reflected ray.
+  float span56=clamp(max(deskFootprint.y,max(deskFootprint.x,deskFootprint.z)),.00009,.028);
+  float arch56=meridian56(centre56,rayToCourt,.22,span56);
+  specL=mix(specL,specL*vec3(.699,.61,.463),arch56);
+ }
+ if(globe&&(k==2||k==6)){
+  vec3 mount56=p-vec3(3.75,.99,-5.2);
+  float radius56=length(mount56.xz);
+  vec2 openings56=normalize(normalize(north.xz)+.741*normalize(east.xz));
+  float nearGlass56=smoothstep(-.192,.226,dot(mount56.xz,openings56));
+  float upward56=smoothstep(.20,.889,receivingNormal.y);
+  if(k==2&&radius56>.366&&p.y>.9698){
+   // The rail sees the local sky on the north and east sides. The
+   // opposite face sees mostly a reflection of the warm study desk.
+   float exposed56=.46*vAccess.g+.54*vAccess.b;
+   float crown56=upward56*smoothstep(.993,1.,p.y);
+   float skirt56=(1.-smoothstep(.970,.976,p.y))*smoothstep(.177,.854,-receivingNormal.y);
+   diffuse*=1.-.383*skirt56*(1.-.6*nearGlass56);
+   vec3 rail56=mix(vec3(.419,.228,.066),sky*1.20,nearGlass56);
+   diffuse+=col*ao*crown56*rail56*day*(.26+.424*exposed56);
+   specL*=1.+(.066+.22*nearGlass56)*crown56-.331*skirt56;
+  }else if(k==6&&p.y>.649){
+   // Subdued return on the meridian itself. Both scribed wires and the
+   // 72 measured divisions use the original brass mesh and real probe.
+   float wire56=smoothstep(.364,.368,radius56);
+   float inside56=1.-smoothstep(.371,.398,radius56);
+   float face56=.23+.77*upward56;
+   vec3 paper56=vec3(.101,.057,.017)*(.44+.56*upward56);
+   vec3 near56=paper56*(.20+.65*wire56+.22*inside56);
+   vec3 far56=sky*(.082+wire56*(.312+.257*inside56))*face56;
+   specL+=mix(near56,far56,nearGlass56)*mix(1.,.182,dusk);
+   specL*=mix(vec3(1.003,.975,.92),vec3(.982,1.013,1.048),nearGlass56);
+  }else if(k==2&&radius56<.098&&p.y>.244){
+   // Turned spindle and beads below the collar. No extra broad source.
+   float bead56=smoothstep(-.31,.675,receivingNormal.y);
+   float seat56=1.-smoothstep(.002,.03,abs(p.y-.605));
+   diffuse*=1.+.047*bead56-.16*seat56;
+   specL*=mix(.923,1.069,bead56);
+  }else if(k==2&&p.y<.965){
+   float return56=smoothstep(.051,.264,dot(mount56.xz,receivingNormal.xz));
+   float contact56=max(1.-smoothstep(.021,.082,p.y),smoothstep(.878,.978,p.y));
+   diffuse*=1.-.142*contact56-.012*dusk;
+   specL*=.903+.184*return56;
+  }else if(k==6&&p.y<.641){
+   float shoe56=1.-smoothstep(.031,.083,p.y);
+   specL*=mix(vec3(.955,.914,.824),vec3(.932,.91,.87),shoe56);
+  }
+ }
  vec3 rgb=diffuse*(1.-metal*.69)+specL*spec*ao*(1.08-.66*r)*brassFactor;
  // Each hood opens downward and sits close to the much darker walnut.
  // Intersect the cone from the varnish with its actual diffuser. Integrate
@@ -2011,6 +2298,96 @@ void main(){
    rgb+=vec3(.037,.015,.004)*heel49*(.52+.48*seen49)*mix(.4,1.,dusk);
   }
  }
+ // Endurance lies along a measured eight-degree axis. The sealed model
+ // receives diffuse light through the bottle. Keep the cork, desk,
+ // support straps and other furnishings outside this correction.
+ if(p.x>3.036&&p.x<3.655&&p.y>.803&&p.y<1.097&&p.z> -4.163&&p.z< -3.879){
+  vec3 local57=p-vec3(3.02727,.959282,-4.076762);
+  vec2 axis57=vec2(.990268,.139173);
+  float length57=dot(axis57,local57.xz);
+  float radial57=length(vec2(local57.y,dot(vec2(-axis57.y,axis57.x),local57.xz)));
+  // The thin wood lining of the support at station 481.6 mm
+  // touches the inside of the shoulder. Keep its own finish.
+  bool insert57=k==2&&length57>.475&&radial57>.136;
+  if(!insert57&&length57>.052&&length57<.637&&radial57<.13952){
+   vec2 source57=normalize(normalize(north.xz)+.741*normalize(east.xz));
+   float aperture57=smoothstep(-.074,.631,dot(source57,receivingNormal.xz));
+   float side57=aperture57*(1.-dusk);
+   float cap57=smoothstep(.26,.91,receivingNormal.y);
+   float canvas57=(k==5&&vStyle.r>.93)?1.:0.;
+   float line57=(k==0&&vStyle.r>.749&&vStyle.r<.944)?1.:0.;
+   float inside57=mix(.414,.225,dusk)+.063*cap57+.134*line57;
+   float flood57=mix(inside57,.957+.035*canvas57,side57);
+   vec3 cast57=mix(vec3(.985,.988,.936),vec3(.96,1.043,1.127),side57);
+   rgb*=cast57*flood57;
+   // Below the ship's pale sheer stripe, the deep hull and the gunwale
+   // are shielded by the deck. The far broadside receives the windows.
+   float high57=smoothstep(.915,.947,p.y);
+   float sideLight57=aperture57*(1.-dusk);
+   if(k==2&&vStyle.r>.48&&vStyle.r<.50){
+    rgb*=mix(mix(vec3(.704,.639,.572),vec3(.96),dusk),vec3(1.138,1.168,1.212),sideLight57);
+   }else if((k==0&&vStyle.r>.71&&vStyle.r<.73&&p.y<.93)||
+            (k==2&&vStyle.r>.39&&vStyle.r<.41&&vMatter.r<.049)){
+    rgb*=mix(vec3(.571,.504,.432),vec3(1.04,1.11,1.18),sideLight57);
+   }else if(canvas57>.5){
+    float daylight57=.965+.136*sideLight57;
+    rgb*=mix(vec3(1.0,.993,.946)*daylight57,vec3(1.229,1.16,1.063),dusk);
+   }else{
+    float thread57=step(.875,vStyle.r);
+    float mast57=smoothstep(.928,.98,p.y);
+    rgb*=vec3(.956,.924,.848)+vec3(.167,.176,.161)*mast57+.096*thread57;
+    // Low warm return from the wooden deck beneath the fittings.
+    rgb+=vec3(.0068,.00335,.00109)*dusk*ao*(.45+.55*cap57)*high57;
+   }
+   if(canvas57>.5){
+    // Each of the three curved squares carries a spar across its
+    // upper edge. Their measured heads are 39.2, 78.4 and 109.8 mm
+    // above the vessel axis. Integrate the shadow at pixel scale.
+    float width57=max(.00054,deskFootprint.y);
+    float head57=local57.y<.041?.0392:local57.y<.080?.0784:.1098;
+    float from57=abs(local57.y-head57);
+    float fold57=.0053*inversesqrt(.0053*.0053+width57*width57);
+    float shade57=(1.-smoothstep(.0002,.007+width57,from57))*fold57;
+    float yards57=smoothstep(.409,.422,length57)*(1.-smoothstep(.494,.507,length57));
+    // Waxed canvas catches a thin warm edge, unlike the heavy fabric
+    // of the room. Retain the five real curved panels and the jibs.
+    float pitch57=max(width57,length(deskFootprint.xz));
+    float weft57=(1.-smoothstep(.0003,.0017,pitch57));
+    float thread57=sin((local57.y+length57*.16)*4207.)*weft57;
+    rgb*=1.-.274*shade57*yards57+.032*thread57;
+    rgb+=col*ao*sky*day*.029*smoothstep(.442,.967,vAccess.g);
+   }
+  }
+ }
+ if(p.x>2.98&&p.x<3.79&&p.y>.767&&p.y<1.014&&p.z> -4.241&&p.z< -3.821){
+  vec3 q57=p-vec3(3.02727,.959282,-4.076762);
+  float run57=dot(q57.xz,vec2(.990268,.139173));
+  float across57=dot(q57.xz,vec2(-.139173,.990268));
+  float rad57=length(vec2(q57.y,across57));
+  float foot57=min(abs(run57-.1344),abs(run57-.4816));
+  float pitch57=length(deskFootprint.xz);
+  if(k==2&&p.y<.798&&abs(vStyle.a-.219608)<.0019){
+   // Keep the walnut figure parallel to the hull. The physical cover
+   // protects the strip directly under the keel from overhead light.
+   float close57=1.-smoothstep(.00075,.0058,pitch57);
+   float figure57=marble(vec2(run57*3.12,across57*81.17))-.5;
+   float curl57=marble(vec2(run57*21.4,across57*329.+figure57*7.1))-.5;
+   float wash57=smoothstep(-.016,.049,-across57);
+   float support57=1.-smoothstep(.004,.034,foot57);
+   float mat57=exp(-139.*across57*across57)*smoothstep(.03,.155,run57)*(1.-smoothstep(.426,.588,run57));
+   rgb*=vec3(1.015,.996,.971)*(1.+.612*figure57+.39*curl57*close57);
+   float rim57=smoothstep(.09,.57,-receivingNormal.z)*(1.-dusk);
+   rgb*=1.+.12*wash57-.41*mat57-.176*support57;
+   rgb*=1.+vec3(.221,.261,.345)*rim57;
+  }else if(k==6&&rad57>.1401&&foot57<.021){
+   // Oxidised saddles carry a warmer return where the bottle meets them.
+   float view57=smoothstep(.03,.181,-across57)*(1.-dusk);
+   rgb*=mix(vec3(.614,.526,.445),vec3(1.156,1.176,1.206),view57);
+  }else if(k==2&&run57>.688&&abs(vStyle.a-.780392)<.0019){
+   float bevel57=1.-smoothstep(.0,.008,abs(run57-.704));
+   rgb*=vec3(.993,.974,.955)*(1.-.168*bevel57);
+  }
+ }
  if(k==11)rgb*=deskShadow(p,dusk)*deskLines(p,receivingNormal,deskFootprint);
  gl_FragColor=vec4(rgb,1.);
  #ifdef GUARD45
@@ -2227,6 +2604,7 @@ export async function loadInterior(meta,manifest,rig,progress){
   const uniforms=Object.fromEntries(Object.entries(params).map(([k,value])=>[k,{value}]));
   Object.assign(uniforms,{dusk:rig.dusk,pulse:rig.pulse,railPosition:rail,...desk.uniforms});
   Object.assign(uniforms,reachUniforms);
+  uniforms.stringExposure56=stringExposure56;
   uniforms.cavity45={value:tex==='liner45'?1:0};
   if(tex==='glass')Object.assign(uniforms,paneData);
   const m=new THREE.ShaderMaterial({uniforms,vertexShader:vertex,fragmentShader:fragment,side:THREE.DoubleSide,transparent,opacity:transparent?.12:1,depthWrite:!transparent});
