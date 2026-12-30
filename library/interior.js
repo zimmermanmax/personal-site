@@ -1867,7 +1867,8 @@ void main(){
   }else if(r<.70)bounced=wood*diffuseFill*.43;
   light+=bounced*1.000;
  }
- vec3 diffuse=col*light*ao*bounceGain(p,receivingNormal,k);
+ vec3 gain67=bounceGain(p,receivingNormal,k);
+ vec3 diffuse=col*light*ao*gain67;
  vec3 F=mix(vec3(.037),col,metal);vec3 spec=mix(F,max(F,vec3(1.-.75*r)),edge*.91);
  vec3 rayToCourt=reflect(-V,N);
  vec3 reflectLight;
@@ -2661,6 +2662,101 @@ void main(){
     specL*=1.-turn66*mix(.047,.277,dusk);
    }
   }
+ }
+ // Between the gallery's two mouldings the narrow contact on the
+ // veneer spans several long triangles. Integrate the two profiles
+ // separately before admitting light reflected from the tilted north bank.
+ if(k==2&&p.y>2.884&&p.y<3.201&&abs(p.z+3.008)<.031
+    &&abs(p.x-3.60)<2.29&&axis<.1&&abs(vStyle.r-.4)<.00195){
+  int stock67=int(vStyle.w*255.+.5);
+  float face67=(1.-dusk)*smoothstep(.11,.91,-receivingNormal.z);
+  if(stock67==29&&p.y>2.938&&p.y<3.120){
+   // Clearances to the 28.6 mm cornice and 15.6 mm lower bead.
+   vec2 gap67=max(vec2(0.),vec2(3.116-p.y,p.y-2.943));
+   vec2 depth67=vec2(.0286,.0156);
+   vec2 view67=gap67*inversesqrt(gap67*gap67+depth67*depth67);
+   float access67=.55+.225*(view67.x+view67.y);
+   float release67=mix(ao,access67,.951);
+   float cover67=face67*smoothstep(2.938,2.945,p.y)*(1.-smoothstep(3.114,3.120,p.y));
+   // A broad local return from the chandelier above the unbroken flat.
+   float offset67=p.x-4.;
+   float lamps67=1.82/(1.82+offset67*offset67);
+   float broad67=(.657+.433*lamps67)*release67/max(.098,ao);
+   float reach67=smoothstep(-.002,.021,gap67.x)*(.69+.282*lamps67);
+   float gapLight67=max(.0,reach67-vAccess.g);
+   vec3 open67=col*vec3(.865,.789,.735)*gapLight67;
+   diffuse=mix(diffuse,diffuse*broad67+open67,cover67);
+   vec3 path67=reflect(-V,normalize(mix(receivingNormal,N,.32)));
+   vec3 light67=normalize(vec3(4.6,4.9,-8.35)-p);
+   float sheen67=smoothstep(.949-1.84*r*r,.986,dot(path67,light67));
+   specL*=mix(1.,broad67,cover67);
+   specL+=sky*(.86*sheen67*release67*cover67);
+  }else if(stock67==203){
+   // The taller return shields the hollow immediately under its lip.
+   diffuse*=1.-.115*face67;
+   specL*=1.-.229*face67;
+  }else if(stock67==91){
+   diffuse+=col*(.147*face67);
+  }
+ }
+ // The west plaster between the last case and north stile sees the
+ // illuminated side of the area light only below its tilted plane.
+ if(k==0&&p.x<.001&&p.x>-.001&&p.z< -8.072&&p.y>4.20&&
+    abs(vStyle.r-.65098)<.00195&&receivingNormal.x>.97){
+  float side67=dot(p.yz-vec2(4.9,-8.35),vec2(-.57875,.81551));
+  float head67=1.-smoothstep(-.291,.418,side67);
+  float recess67=smoothstep(8.072,8.147,-p.z)*smoothstep(4.20,4.57,p.y);
+  vec3 high67=mix(vec3(1.),vec3(.227,.292,.373),head67*recess67*(1.-dusk));
+  diffuse*=high67;
+  specL*=high67;
+ }
+ // The cotton mat of the maritime photograph is 3 mm behind the
+ // print. Its exposed border sees daylight under the gallery soffit.
+ if(k==0&&abs(vStyle.r-.941176)<.00195&&int(vStyle.w*255.+.5)==27
+    &&abs(p.x-2.825)<.521&&abs(p.y-2.51)<.401&&abs(p.z+.163)<.002){
+  float run67=3.008+p.z;
+  float gap67=max(0.,2.89-p.y);
+  float arc67=gap67*inversesqrt(run67*run67+gap67*gap67);
+  vec2 side67=vec2(.52,.40)-abs(p.xy-vec2(2.825,2.51));
+  float frame67=.816+.184*smoothstep(.0,.026,min(side67.x,side67.y));
+  vec3 paper67=vec3(.151,.134,.134)+sky*arc67*vec3(.714,.835,1.026);
+  diffuse+=col*paper67*(frame67*smoothstep(.21,.86,-receivingNormal.z)*(1.-dusk));
+ }
+ // Separate the upward oak receiver from the other timber inside
+ // its 200 mm lighting cells. The measured sky aperture remains the
+ // authority on exposed boards near the north windows.
+ if(k==1&&p.z< -5.707&&p.z> -8.4&&p.x>.0&&p.x<9.
+    &&abs(p.y-.009)<.000409&&receivingNormal.y>.85){
+  float north67=(1.-dusk)*smoothstep(5.707,6.376,-p.z)*smoothstep(.851,.995,receivingNormal.y);
+  float open67=smoothstep(.803,1.124,vAccess.a);
+  float excess67=max(0.,gain67.r-1.01);
+  float shoulder67=excess67*excess67/((excess67+.074)*max(.01,gain67.r));
+  diffuse*=1.-north67*open67*shoulder67;
+  // Warm return from the lower face of the 120 mm sill, whose inside
+  // edge sits 21 mm above the oak. Keep the deepest joint dark.
+  float edge67=p.z+8.34;
+  float gap67=max(0.,edge67);
+  float sill67=1.-gap67*inversesqrt(.002116+gap67*gap67);
+  float seal67=smoothstep(-.037,.002,edge67);
+  diffuse+=col*vec3(.235,.229,.221)*(sill67*seal67*north67*shade);
+  // On a grazing path the broad room probe can see sky through
+  // the game table. Project the oil lobe onto its 900 mm square
+  // underside in homogeneous coordinates, including the roughness.
+  vec3 path67=reflect(-V,normalize(mix(receivingNormal,N,.24)));
+  float up67=max(0.,path67.y);
+  float run67=.75-p.y;
+  vec2 table67=abs((p.xz-vec2(2.65,-6.95))*up67+path67.xz*run67);
+  float cone67=.034+1.82*r*r*run67;
+  float blocked67=1.-smoothstep(.45*up67-cone67,.45*up67+cone67,max(table67.x,table67.y));
+  float rim67=smoothstep(2.84,3.433,p.x);
+  float window67=smoothstep(.26,.852,-path67.z)*smoothstep(.368,.812,vAccess.g);
+  float rake67=(1.-smoothstep(.393,.763,up67))*north67;
+  float shadow67=rake67*max(.516*window67,rim67*max(.625*open67,.724*blocked67));
+  vec3 sky67=reflectLight*gloss+sky*day*windowSpec*.464;
+  specL-=min(specL,sky67*shadow67);
+  // Where the clear coat returns the local table, less light exits
+  // through the stained wood. Diffuse contact is already in the field.
+  diffuse*=1.-rake67*rim67*(.07*blocked67+.095*open67);
  }
  vec3 rgb=diffuse*(1.-metal*.69)+specL*spec*ao*(1.08-.66*r)*brassFactor;
  // Each hood opens downward and sits close to the much darker walnut.

@@ -92,7 +92,7 @@ function groveVisibility(exterior){
 
 // The full mesh stays in memory for selecting books. Reject only ranges
 // that are entirely outside the view, including their outermost bevels.
-export function createVisibility(room,exterior){
+export function createVisibility(room,exterior,books){
   const projection=new THREE.Matrix4(),view=new THREE.Frustum();
   const clusters=[];
   room.traverse(o=>{
@@ -140,7 +140,7 @@ export function createVisibility(room,exterior){
   });
   const grove=groveVisibility(exterior);
   const previous=new THREE.Matrix4();
-  return camera=>{
+  return visibleBindings67(camera=>{
     camera.updateMatrixWorld();
     projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
     if(previous.equals(projection))return;
@@ -152,5 +152,102 @@ export function createVisibility(room,exterior){
     const p=camera.position;
     exterior.visible=p.z>-.25||p.x<.24||p.x>8.78||p.z< -8.14||apertures.some(b=>view.intersectsBox(b));
     grove(camera,projection);
+  },books);
+}
+
+// Keep the complete indexed catalog for picking, door travel, holding,
+// desk stacks and detailed press transfers. The renderer sees a compact
+// view of those same streams, in their original order. No book changes
+// resolution here. The mirror reuses this path with its own projection.
+function visibleBindings67(crop,books){
+  if(!books)return crop;
+  const {volumes,items,spines,boards,backs,pages,artwork,fittings}=books;
+  const root=volumes.parent;
+  const view=new THREE.Frustum(),clip=new THREE.Matrix4(),last=new THREE.Matrix4();
+  const box=new THREE.Box3(),rows=new Map(items.map((s,i)=>[s.bookId,i]));
+  const live=new Uint8Array(items.length),streams=[];
+  const seq=items.map((s,i)=>i);
+  function stream(owner,indices){
+    if(!owner?.isInstancedMesh||owner.parent!==root||owner.count!==indices.length||
+       owner.count<32||indices.some(i=>!Number.isInteger(i)||i<0||i>=items.length))return;
+    const source=owner.geometry;
+    const g=new THREE.BufferGeometry();
+    if(source.index)g.setIndex(source.index);
+    const pairs=[];
+    function pair(attribute){
+      const copy=attribute.clone();
+      copy.setUsage(THREE.DynamicDrawUsage);
+      pairs.push([attribute,copy,attribute.version]);
+      return copy;
+    }
+    for(const [k,a] of Object.entries(source.attributes))g.setAttribute(k,a.isInstancedBufferAttribute?pair(a):a);
+    const visible=new THREE.InstancedMesh(g,owner.material,owner.count);
+    visible.instanceMatrix=pair(owner.instanceMatrix);
+    if(owner.instanceColor)visible.instanceColor=pair(owner.instanceColor);
+    visible.receiveShadow=owner.receiveShadow;
+    visible.frustumCulled=owner.frustumCulled;visible.boundingSphere=owner.boundingSphere;
+    visible.name=owner.name;
+    visible.renderOrder=owner.renderOrder;
+    // Each original mesh is rooted in the untransformed scene. All motion
+    // is in its instance matrices. Keep its channels as the canonical copy.
+    root.remove(owner);root.add(visible);
+    const retained=new Uint32Array(owner.count);
+    for(let i=0;i<retained.length;i++)retained[i]=i;
+    streams.push(changed=>{
+      visible.visible=owner.visible;
+      let dirty=false,n=visible.count;
+      if(changed){
+        n=0;
+        for(let i=0;i<indices.length;i++)if(live[indices[i]]){
+          if(retained[n]!==i){retained[n]=i;dirty=true;}
+          n++;
+        }
+        if(n>visible.count)dirty=true;
+        visible.count=n;
+      }
+      for(const p of pairs){
+        const a=p[0],b=p[1];
+        if(!dirty&&p[2]===a.version)continue;
+        p[2]=a.version;
+        const v=a.array,d=b.array,w=a.itemSize;
+        for(let i=0,j=0;i<n;i++){
+          const start=retained[i]*w;
+          for(let k=0;k<w;k++)d[j++]=v[start+k];
+        }
+        if(n){
+          b.clearUpdateRanges();b.addUpdateRange(0,n*w);b.needsUpdate=true;
+        }
+      }
+    });
+  }
+  for(const m of [spines,pages,backs])stream(m,seq);
+  stream(boards,seq.flatMap(i=>[i,i]));
+  for(const {mesh,records}of fittings.batches)stream(mesh,records.map(r=>r.s.index));
+  for(const {mesh,rest}of artwork.batches)stream(mesh,rest.map(r=>rows.get(r.bookId)));
+  let version=-1;
+  return camera=>{
+    crop(camera);
+    clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
+    const changed=version!==volumes.instanceMatrix.version||!last.equals(clip);
+    if(changed){
+      last.copy(clip);version=volumes.instanceMatrix.version;
+      const p=clip.elements;
+      // Allow for the outermost jitter sample at narrow phone resolutions.
+      for(let i=0;i<16;i+=4){p[i]/=1.018;p[i+1]/=1.018;}
+      view.setFromProjectionMatrix(clip);
+      const a=volumes.instanceMatrix.array;
+      for(let i=0,j=0;i<items.length;i++,j+=16){
+        // Stack order can change during inspection. All desk copies stay
+        // enabled. A rotated door contributes its full projected extent.
+        if(items[i].access==='desk'){live[i]=1;continue;}
+        const x=a[j+12],y=a[j+13],z=a[j+14];
+        const ex=.5*(Math.abs(a[j])+Math.abs(a[j+4])+Math.abs(a[j+8]))+.016;
+        const ey=.5*(Math.abs(a[j+1])+Math.abs(a[j+5])+Math.abs(a[j+9]))+.016;
+        const ez=.5*(Math.abs(a[j+2])+Math.abs(a[j+6])+Math.abs(a[j+10]))+.016;
+        box.min.set(x-ex,y-ey,z-ez);box.max.set(x+ex,y+ey,z+ez);
+        live[i]=view.intersectsBox(box)?1:0;
+      }
+    }
+    for(const update of streams)update(changed);
   };
 }

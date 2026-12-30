@@ -47,15 +47,16 @@ export function createSnowfall(scene, roofTriangles, terrainTriangles) {
   geometry.setAttribute('centre',centres);
   geometry.setAttribute('flow',flow);
   geometry.setAttribute('flake',new THREE.InstancedBufferAttribute(seeds,1));
+  const observer67={value:new THREE.Vector4()};
   const dusk={value:0},viewport={value:new THREE.Vector4()};
   const material=new THREE.ShaderMaterial({
     name:'Snowfall · drifting crystals',transparent:true,depthWrite:false,
     // Keep the same colour blend while recording flake coverage in alpha.
     blending:THREE.CustomBlending,blendSrc:THREE.SrcAlphaFactor,blendDst:THREE.OneMinusSrcAlphaFactor,
     blendSrcAlpha:THREE.ZeroFactor,blendDstAlpha:THREE.OneMinusSrcAlphaFactor,
-    uniforms:{dusk,viewport,inFlight61:{value:0},shutter65:{value:.013}},
+    uniforms:{dusk,viewport,observer67,inFlight61:{value:0},shutter65:{value:.013}},
     vertexShader: /* glsl */`
-      uniform vec4 viewport;
+      uniform vec4 viewport,observer67;
       varying vec3 mass63;
       uniform float inFlight61,shutter65;
       attribute float flake;
@@ -73,7 +74,18 @@ export function createSnowfall(scene, roofTriangles, terrainTriangles) {
           xy=vec2(0.);opacity=0.;gl_Position=vec4(2.,2.,2.,1.);return;
         }
         float pixels=.5*viewport.w*projectionMatrix[1][1]/depth;
+        // Remove the eye's translation from the crystal's velocity.
+        // Head rotation and sample jitter are common to the scene and
+        // flake. Neither belongs in this relative path.
         vec3 v=mat3(modelViewMatrix)*flow.xyz;
+        bool walking67=observer67.w>0.;
+        if(walking67){
+          // The translation shared by the snowfield and the crystal
+          // tends to one near the ground. Above the eye the horizon
+          // supplies the reference instead.
+          float fraction67=clamp((centre.y+.18)/max(.4,cameraPosition.y+.18),0.,1.);
+          v-=fraction67*(mat3(viewMatrix)*observer67.xyz);
+        }
         vec2 motion=pixels*(v.xy+v.z*eye.xy/depth);
         float speed=length(motion);
         vec2 axis=speed>.001?motion/speed:vec2(0.,1.);
@@ -82,7 +94,20 @@ export function createSnowfall(scene, roofTriangles, terrainTriangles) {
         // along the projected fall direction, conserving total light.
         float diameter=pixels*(.0107+.0121*flake);
         float width2=10.8+diameter*diameter;
+        // Continuous motion of the pupil broadens a small, bright flake.
+        // Combine its variance with the reconstruction filter in screen
+        // space. Let this term approach zero continuously at either stop.
+        // The integrated area remains the projected area of the crystal.
+        if(walking67){
+          float travel67=length(observer67.xyz);
+          float pupil67=smoothstep(.05,1.43,travel67);
+          float close67=min(100.,diameter*diameter);
+          width2+=pupil67*(6.72+0.19*close67);
+        }
         float trail=shutter65*speed;
+        // Limit very close trails in projected crystal widths. A rapid
+        // walk can otherwise pull one crystal across many diameters.
+        if(walking67)trail=min(observer67.w*speed,1.80*sqrt(width2));
         vec2 extent=sqrt(vec2(width2+trail*trail,width2));
         float energy=diameter*diameter/(extent.x*extent.y);
         // The symmetric shutter positions preserve the centre of mass.
@@ -90,7 +115,9 @@ export function createSnowfall(scene, roofTriangles, terrainTriangles) {
         if(inFlight61>.5){
           lateral61=trail/extent.y;
           // Carry the whole bounded support of the outermost time sample.
-          extent.x=extent.y+(lateral61>.60?.604119898:.516397779)*trail;
+          float edge67=lateral61>.60?.604119898:.516397779;
+          if(walking67&&lateral61>1.)edge67=lateral61>1.35?.645440161:.632738609;
+          extent.x=extent.y+edge67*trail;
           energy=diameter*diameter/width2;
           // The projected second moment of a round tumbling ice plate is
           // diameter squared over 24 along each axis. Keep the aperture
@@ -113,6 +140,7 @@ export function createSnowfall(scene, roofTriangles, terrainTriangles) {
         gl_Position.xy+=gl_Position.w*offset/viewport.zw;
       }`,
     fragmentShader: /* glsl */`
+      uniform vec4 observer67;
       uniform float dusk;
       varying vec3 mass63;
       float point61(vec2 uv){
@@ -125,11 +153,30 @@ export function createSnowfall(scene, roofTriangles, terrainTriangles) {
       varying vec2 xy;
       varying float lateral61;
       void main(){
-        // Integrate over the true projected velocity. Switch from three
-        // to five quadrature points where the outer lobes start to part.
-        // Both weight sets sum to one and integrate the second moment.
+        // Gauss-Legendre integration along the projected velocity.
+        // The longest walking paths need more nodes to avoid separating
+        // into dots. Each symmetric rule has unit mass and zero offset.
         float cover=point61(xy);
-        if(lateral61>.60){
+        bool walking67=observer67.w>0.;
+        if(walking67&&lateral61>1.35){
+          vec2 p67=vec2(.324253423*lateral61,0.);
+          vec2 q67=vec2(.613371433*lateral61,0.);
+          vec2 r67=vec2(.836031107*lateral61,0.);
+          vec2 s67=vec2(.968160240*lateral61,0.);
+          cover=.165119677*cover
+             +.156173539*(point61(xy+p67)+point61(xy-p67))
+             +.130305348*(point61(xy+q67)+point61(xy-q67))
+             +.090324080*(point61(xy+r67)+point61(xy-r67))
+             +.040637194*(point61(xy+s67)+point61(xy-s67));
+        }else if(walking67&&lateral61>1.){
+          vec2 p67=vec2(.405845151*lateral61,0.);
+          vec2 q67=vec2(.741531186*lateral61,0.);
+          vec2 r67=vec2(.949107912*lateral61,0.);
+          cover=.208979592*cover
+             +.190915025*(point61(xy+p67)+point61(xy-p67))
+             +.139852696*(point61(xy+q67)+point61(xy-q67))
+             +.064742483*(point61(xy+r67)+point61(xy-r67));
+        }else if(lateral61>.60){
           vec2 a65=vec2(.538469310*lateral61,0.);
           vec2 b65=vec2(.906179846*lateral61,0.);
           cover=.284444444*cover
@@ -146,9 +193,35 @@ export function createSnowfall(scene, roofTriangles, terrainTriangles) {
       }`
   });
   const snow=new THREE.Mesh(geometry,material);
-  snow.onBeforeRender=renderer=>renderer.getCurrentViewport(viewport.value);
+  const observations67=new WeakMap();
+  let tick67=0,step67=0;
+  snow.onBeforeRender=(renderer,scene,camera)=>{
+    renderer.getCurrentViewport(viewport.value);
+    // A mirror capture owns a different alpha channel and its own camera.
+    if(material.blendSrcAlpha!==THREE.ZeroFactor){
+      observer67.value.set(0,0,0,0);return;
+    }
+    let prior=observations67.get(camera);
+    if(!prior){
+      prior={tick:-2,x:0,y:0,z:0,motion:new THREE.Vector4()};
+      observations67.set(camera,prior);
+    }
+    if(prior.tick!==tick67){
+      const m=camera.matrixWorld.elements;
+      const dx=m[12]-prior.x,dy=m[13]-prior.y,dz=m[14]-prior.z;
+      // Skip a cut, a missed exposure or a pause. Walking, including a
+      // turn, advances the eye by only a few centimetres per update.
+      const continuous=prior.tick+1===tick67&&step67>0&&step67<=.067
+        &&dx*dx+dy*dy+dz*dz<(3.6*step67)**2;
+      const rate=continuous?1/Math.max(.013,step67):0;
+      prior.motion.set(dx*rate,dy*rate,dz*rate,0);
+      if(rate&&dx*dx+dy*dy+dz*dz>1e-14)prior.motion.w=Math.max(.013,cadence67);
+      prior.x=m[12];prior.y=m[13];prior.z=m[14];prior.tick=tick67;
+    }
+    observer67.value.copy(prior.motion);
+  };
   snow.name='Quiet snowfall';snow.frustumCulled=false;snow.raycast=()=>{};scene.add(snow);
-  let cadence65=0;
+  let cadence65=0,cadence67=0;
   const weather={
     groundHeight,
     setDusk(t){dusk.value=t;},
@@ -156,6 +229,11 @@ export function createSnowfall(scene, roofTriangles, terrainTriangles) {
       // Reduced motion leaves the snow fixed. Let those flakes be
       // integrated like all other static points in the four exposures.
       material.uniforms.inFlight61.value=dt>0?1:0;
+      tick67++;step67=dt;
+      // Keep enough of the path at irregular display intervals.
+      const interval67=Math.min(1/30,dt);
+      cadence67=dt<=0?0:cadence67>0
+        ?cadence67+(interval67-cadence67)*(-Math.expm1(-10*interval67)):interval67;
       // A fixed 13 ms shutter can skip much of a falling crystal's path
       // on slower displays. Open it toward one frame, up to 25 ms.
       // Smooth cadence changes and ignore long stalls. The resting image

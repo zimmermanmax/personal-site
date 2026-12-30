@@ -511,7 +511,7 @@ async function initialize(){
       m.material.blendDstAlpha=THREE.OneMinusSrcAlphaFactor;
       m.material.defines={...m.material.defines,RADIANCE:1};
     });
-    crop=createVisibility(room,weather.exterior);
+    crop=createVisibility(room,weather.exterior,books);
     reflectWindows=createPanes(renderer,scene,room,crop,weather,optics);
     mechanisms=createMechanisms(room,manifest,nativeMotion,reduced);
     movingBooks=attachMovingBooks(books,manifest,mechanisms);
