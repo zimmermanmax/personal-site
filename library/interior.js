@@ -863,6 +863,22 @@ void main(){
      float cold=day*(.29+.71*farSide);
      float reflection=1.+0.29*inner;
      r0*=reflection;
+     // At oblique incidence the two glass surfaces return more room
+     // light than the fifth-power approximation. Use the unpolarized
+     // dielectric reflectance with internal secondary bounces.
+     float mu64=max(.015,incident);
+     float ct64=sqrt(.56835+.43165*mu64*mu64);
+     vec2 u64=vec2(mu64,1.522*mu64);
+     vec2 t64=vec2(1.522*ct64,ct64);
+     vec2 f64=(u64-t64)/(u64+t64);
+     vec2 r64=f64*f64;
+     vec2 plate64=r64/(vec2(1.)+r64);
+     float F64=plate64.x+plate64.y;
+     float shoulder64=smoothstep(.12,.335,mu64)*(1.-smoothstep(.45,.7,mu64));
+     float clean64=smoothstep(.68,.98,p.y)*day;
+     float response64=clamp(F64/max(.02,reflectance),.81,1.43);
+     float head64=smoothstep(.57,.80,mu64);
+     r0*=1.+clean64*(.286*shoulder64*(response64-1.)-.218*head64);
      float absorption=cold*0.136*(.62+.38*exposed);
      float snowEdge=day*0.095*contact*(1.-.72*skim);
      scatter*=1.-snowEdge;
@@ -872,6 +888,34 @@ void main(){
      scatter+=veil*0.018*inner;
     }
     r0=(r0*reflectance+scatter*mix(1.,.018,dusk))/max(.01,alpha);
+    // North sill. Trace across the air gap to the outside edge of the
+    // plinth. This is an opaque return behind the moving reflection.
+    if(p.z< -8.35 && V.z>.0){
+     float cosine64=max(.025,V.z);
+     vec2 ray64=V.xy/cosine64;
+     vec2 lip64=p.xy-.277*ray64;
+     float gap64=lip64.y-.103;
+     float footprint64=clamp(.61*fwidth(gap64),.002,.046);
+     float sill64=1.-smoothstep(-footprint64,footprint64,gap64);
+     float span64=smoothstep(-.06,.03,min(lip64.x,9.-lip64.x));
+     float weight64=span64*(1.-dusk);
+     float cover64=sill64*weight64;
+     vec3 incident64=r0*alpha;
+     vec3 plinth64=vec3(.080,.091,.086);
+     // Broad return from fresh snow immediately beyond the edge.
+     // The sky-facing part of the drift falls into shade at the wood.
+     float facing64=smoothstep(.093,.461,V.y);
+     float edge64=1.-smoothstep(-.095,.597,gap64);
+     float depth64=(p.y+.04)*cosine64/max(.012,V.y);
+     float shade64=.231*smoothstep(.241,.601,gap64)*(1.-smoothstep(3.74,6.12,depth64));
+     float frost64=(.042+.124*facing64)*smoothstep(.04,.184,V.y);
+     // Retain the reflected lamp and indoor light on the glass face.
+     vec3 face64=max(vec3(0.),incident64-scatter*mix(1.,.018,dusk))+plinth64;
+     incident64+=weight64*frost64*edge64*vec3(.782,1.042,1.081);
+     incident64=mix(incident64,face64,cover64);
+     alpha+=(1.-alpha)*mix(weight64*shade64,1.,cover64);
+     r0=incident64/max(.01,alpha);
+    }
     // Raised, exposed south lights. A layer of rime scatters the
     // bright overcast into the pane and attenuates the distant wood.
     // Keep the sharp indoor reflection on the inner face of the pane.
@@ -1168,6 +1212,66 @@ void main(){
  else if(k==7){shelfSurface41(p,N,col,r,nudge);}
  else if(k==10){col*=.53+marble(xy*130.);}
  else if(k==12){col=vec3(.825,.856,.918);}
+ // The two inscriptions stand 0.34 mm above their cloth backing.
+ // Intersect this exact ray and its neighbouring rays with the top
+ // printing plane. A resolved mark retains its full profile and relief.
+ if(abs(vUV.y+64.)<.05&&(k==0||k==5)&&p.y>.63695&&p.y<.63742&&V.y>.028){
+  vec2 slope64=V.xz/V.y;
+  vec2 plane64=p.xz+(.63735-p.y)*slope64;
+  vec2 centre64=plane64-vec2(7.825,-7.4915);
+  if(abs(centre64.x)<.081&&abs(centre64.y)<.059){
+   float ratio64=(cameraPosition.y-.63735)/max(.001,cameraPosition.y-p.y);
+   vec2 u64=(dx56.xz-dx56.y*slope64)*ratio64;
+   vec2 v64=(dy56.xz-dy56.y*slope64)*ratio64;
+   float pitch64=max(length(u64),length(v64));
+   float filter64=smoothstep(.00035,.00145,pitch64)*smoothstep(.028,.080,V.y);
+   // Resolve the original relief whenever the narrower dimension
+   // of a pixel fits within a stroke, including near grazing views.
+   float narrow64=abs(u64.x*v64.y-u64.y*v64.x)/max(1.e-8,pitch64);
+   filter64*=smoothstep(.00110,.00235,narrow64);
+   if(filter64>.0001){
+    vec2 paper64=.5+centre64/.2048;
+    vec2 gradX64=u64/.2048,gradY64=v64/.2048;
+    float ink64=textureGrad(original,paper64,gradX64,gradY64).a;
+    // Two half-footprints along the long axis keep the short axis
+    // legible at grazing angles without increasing stored resolution.
+    if(V.y<.34){
+     float a64=gradX64.x*gradX64.x+gradY64.x*gradY64.x;
+     float b64=gradX64.x*gradX64.y+gradY64.x*gradY64.y;
+     float c64=gradX64.y*gradX64.y+gradY64.y*gradY64.y;
+     float span64=length(vec2(a64-c64,2.*b64));
+     vec2 eig64=max(vec2(1.e-13),.5*(a64+c64+vec2(span64,-span64)));
+     vec2 main64=a64>c64?vec2(eig64.x-c64,b64):vec2(b64,eig64.x-a64);
+     main64*=inversesqrt(max(1.e-24,dot(main64,main64)));
+     vec2 run64=.5*sqrt(eig64.x)*main64;
+     vec2 side64=sqrt(eig64.y)*vec2(-main64.y,main64.x);
+     float detail64=.5*(textureGrad(original,paper64-.5*run64,run64,side64).a+
+       textureGrad(original,paper64+.5*run64,run64,side64).a);
+     ink64=mix(ink64,detail64,1.-smoothstep(.16,.34,V.y));
+    }
+    // The ink film's original colours are stored in square-root space.
+    vec3 cream64=mix(vec3(192.,180.,149.),vec3(191.,179.,148.),step(-7.49,plane64.y))*(1./255.);
+    if(k==5){
+     float share64=filter64*ink64;
+     // Interpolate the measured square-root pigments, then convert
+     // to linear light once. Preserve both unmodified end colours.
+     vec3 dye64=mix(sqrt(max(vec3(0.),col)),cream64,share64);
+     col=dye64*dye64;
+     r=mix(r,.67843137,share64);
+     nudge*=1.-share64;
+    }else{
+     vec3 thread64=vec3(29.,60.,50.)*(1./255.);
+     float weave64=textureGrad(cloth,plane64*1.62,u64*1.62,v64*1.62).r;
+     vec3 cloth64=thread64*thread64*vec3(.553,.525,.50)*(.77+.93*weave64);
+     float share64=filter64*(1.-ink64);
+     vec3 dye64=mix(sqrt(max(vec3(0.),col)),sqrt(max(vec3(0.),cloth64)),share64);
+     col=dye64*dye64;
+     r=mix(r,.865,share64);
+     N=normalize(mix(N,vec3(0.,1.,0.),filter64));
+    }
+   }
+  }
+ }
  // The drum table is from one 478 mm board. The origin and cut belong to
  // that board, so the close grain does not turn with the undercut edge.
  vec2 drum57=vec2(p.x-3.078,-p.z-3.065);
@@ -2180,6 +2284,81 @@ void main(){
   diffuse*=broad59;
   specL*=shine59;
  }
+ // The seven book transforms follow removal and settling. The face of
+ // the lacquer sees the reflected path. Its pigment sees a different
+ // set of paths to the windows, two lamps and the room.
+ vec3 field64=vec3(1.);
+ if(k==11){
+  if(abs(p.y-.77)<.00032&&receivingNormal.y>.97){
+   vec3 axis64=normalize(mix(receivingNormal,N,.69));
+   vec3 ray64=reflect(-V,axis64);
+   float reflected64;
+   vec4 live64=deskBookVisibility(p,ray64,r*r,reflected64);
+   float seat64=1.-live64.x;
+   float open64=live64.x;
+   float range64=dot(deskL.xz,deskL.xz);
+   float sky64=(1.-live64.y)*mix(.32,.11,dusk);
+   float lamp64=(1.-live64.z)*.34/(1.+2.2*range64)
+               +(1.-live64.w)*.39/(1.+2.6*dot(readingL.xz,readingL.xz));
+   vec3 fill64=1.-sky64*vec3(.89,.98,1.11)-lamp64*mix(1.,1.42,dusk)*vec3(1.13,.95,.73);
+   float span64=min(.013,min(length(dx56),length(dy56)));
+   float resolved64=1.-smoothstep(.0035,.012,span64);
+   // A soft shadow already contains the light obscured by the book.
+   // Keep the seam dark, release part of the extra ambient occlusion
+   // where the penumbra opens, and retain the spectral tint of paper.
+   float support64=smoothstep(.069,.258,seat64)*(1.-.81*smoothstep(.50,.776,seat64));
+   open64+=seat64*support64*(.61+.094*dusk)*resolved64;
+   // Opaque cards mask the distant environment inside the gloss cone.
+   // At shallow angles let the broader, prefiltered room take over.
+   float blocked64=(1.-reflected64)*smoothstep(.129,.485,ray64.y)*(.21+.79*resolved64);
+   specL*=1.-blocked64*vec3(.159,.284,.374);
+   // The original stationary chart is linear visibility at 3.25 mm per
+   // sample. The short return off paper, polished walnut and metal does
+   // not continue through the room enough to take the full second loss.
+   vec2 cover64=p.xz-vec2(4.081,-3.761);
+   vec2 paper64=abs(mat2(.996304,-.085894,.085894,.996304)*cover64)-vec2(.161,.11152);
+   float folio64=length(max(paper64,vec2(0.)))+min(0.,max(paper64.x,paper64.y));
+   vec2 body64=p.xz-vec2(3.36,-4.03);
+   vec2 heel64=abs(mat2(.990268,-.139173,.139173,.990268)*body64)-vec2(.34163,.1148);
+   float plinth64=length(max(heel64,vec2(0.)))+min(0.,max(heel64.x,heel64.y));
+   float foot64=sqrt(range64)-.119;
+   float white64=1.-smoothstep(.003,.019,folio64);
+   float wood64=smoothstep(-.0008,.0032,plinth64)*(1.-smoothstep(.006,.018+.006*dusk,plinth64));
+   float gilt64=smoothstep(.001,.005,foot64)*(1.-smoothstep(.006,.017+.009*dusk,foot64));
+   float release64=max(.977*white64,max(wood64*(.48+.10*dusk),gilt64*(.704+.16*dusk)));
+   float gain64=min(2.8,pow(max(.35,shade),-1.78*release64));
+   // The outer shelter of the folio and the taller bottle support are
+   // wider than the creases at the feet. Preserve the day and dusk ratios.
+   float curl64=smoothstep(.009,.032,folio64)*(1.-smoothstep(.045,.104,folio64));
+   float wide64=smoothstep(.010,.034,plinth64)*(1.-smoothstep(.051,.105,plinth64));
+   float ambient64=1.-max(.082*curl64,.119*wide64*(1.-.56*dusk));
+   float rest64=mix(1.,gain64*ambient64,resolved64);
+   diffuse*=rest64;
+   specL*=mix(1.,rest64,.817);
+   // Intersect the outgoing lobe with the 340 mm writing light. Work
+   // in slope space to keep the horizon finite. A filtered disc replaces
+   // the broad point approximation only within reach of this opening.
+   float lift64=max(.0,ray64.y);
+   float path64=deskL.y;
+   float miss64=length(path64*ray64.xz-deskL.xz*lift64);
+   float beam64=sqrt(range64);
+   float cone64=.018+(.044+.745*r*r)*path64+.051*beam64+span64;
+   vec2 ends64=.17*lift64+vec2(-miss64,miss64);
+   vec2 lobe64=ends64*inversesqrt(ends64*ends64+cone64*cone64);
+   float disc64=.5*(lobe64.x+lobe64.y)*smoothstep(.05,.39,lift64);
+   float through64=reflected64*mix(.3,1.,live64.z);
+   float reach64=(1.-smoothstep(.34,.91,beam64))*(.37+.63*resolved64);
+   vec3 point64=candle*(.77*keyLight.g*specular(N,V,deskL,r)*.31/(.13+dot(deskL,deskL)));
+   vec3 flax64=vec3(1.,.746,.511)*disc64*through64*.452;
+   // The partially covered opening occludes the distant room.
+   // Keep the front reflection separate from the warm transmitted flux.
+   float coverLoss64=(1.-smoothstep(.12,.38,beam64))*(1.-smoothstep(.61,.86,nv));
+   specL=max(vec3(0.),specL-reach64*.78*point64);
+   specL*=1.-reach64*(.259*disc64+.184*coverLoss64);
+   specL+=reach64*flax64;
+   field64=max(vec3(.105,.085,.071),fill64*mix(vec3(1.),vec3(1.02,.999,.962),seat64)*open64);
+  }else field64=deskShadow(p,dusk);
+ }
  vec3 rgb=diffuse*(1.-metal*.69)+specL*spec*ao*(1.08-.66*r)*brassFactor;
  // Each hood opens downward and sits close to the much darker walnut.
  // Intersect the cone from the varnish with its actual diffuser. Integrate
@@ -3129,7 +3308,7 @@ void main(){
    rgb+=vec3(.014,.007,.002)*lip62*(1.-.68*dusk);
   }
  }
- if(k==11)rgb*=deskShadow(p,dusk)*deskLines(p,receivingNormal,deskFootprint);
+ if(k==11)rgb*=field64*deskLines(p,receivingNormal,deskFootprint);
  gl_FragColor=vec4(rgb,1.);
  #ifdef GUARD45
   // Integrate both edges. Very thin thread remains proportional to its
@@ -3439,6 +3618,59 @@ async function rolledStock60(){
  texture.name='Rolled hide · relief and roughness';texture.needsUpdate=true;
  return {sets,texture};
 }
+// The actual MSU volume has 877 triangles on the top faces of the
+// raised lettering. Integrate their area in the unused alpha channel
+// of the existing rolled-hide plate for this batch. No additional sampler.
+function print64(geo,record,stock){
+ if(!stock||record.id!==18||record.n!==58814||record.z!==298398||record.area!=='north21')return false;
+ const texture=stock.texture,rgba=texture?.image?.data;
+ if(!rgba||rgba.length!==512*512*4)return false;
+ const ix=geo.index.array,{position,pigment,uv}=geo.attributes;
+ const p=position.array,color=pigment.array;
+ // Keep all original relief, including the 0.10 mm vertical letter walls.
+ // A changed book or batch takes its ordinary unfiltered path.
+ for(let j=222504;j<222840;j++){
+  const i=ix[j];
+  if(i<41348||i>41533||color[4*i+3]!==5||Math.abs(p[i*3+1]-.635)>.0021)return false;
+ }
+ const field=new Float32Array(512*512);
+ const x=i=>(p[3*i]-7.825)*2500+256;
+ const y=i=>(p[3*i+2]+7.4915)*2500+256;
+ // Integrate x dy around each triangle, clipped to one square texel.
+ // The antiderivative of clamp(x,0,1) accounts for both vertical sides.
+ const primitive=t=>t<=0?0:t>=1?t-.5:.5*t*t;
+ function edge64(a,b,c,d){
+  const y0=Math.max(0,Math.min(1,b)),y1=Math.max(0,Math.min(1,d));
+  if(y0===y1)return 0;
+  const slope=(c-a)/(d-b),x0=a+(y0-b)*slope,x1=a+(y1-b)*slope;
+  if(Math.abs(x1-x0)<1.e-8)return (y1-y0)*Math.max(0,Math.min(1,x0));
+  return (y1-y0)*(primitive(x1)-primitive(x0))/(x1-x0);
+ }
+ let tops=0;
+ for(let j=223212;j<233934;j+=3){
+  const a=ix[j],b=ix[j+1],c=ix[j+2];
+  for(let h=0;h<3;h++){
+   const i=ix[j+h];
+   if(i<41762||i>45399||color[4*i+3]!==0||Math.abs(p[3*i+1]-.6373)>.000061)return false;
+  }
+  if(Math.min(p[3*a+1],p[3*b+1],p[3*c+1])<.63732)continue;
+  tops++;
+  const ax=x(a),ay=y(a),bx=x(b),by=y(b),cx=x(c),cy=y(c);
+  const loX=Math.floor(Math.min(ax,bx,cx)),hiX=Math.floor(Math.max(ax,bx,cx));
+  const loY=Math.floor(Math.min(ay,by,cy)),hiY=Math.floor(Math.max(ay,by,cy));
+  if(loX<0||hiX>=512||loY<0||hiY>=512)return false;
+  for(let v=loY;v<=hiY;v++)for(let u=loX;u<=hiX;u++){
+   const area=edge64(ax-u,ay-v,bx-u,by-v)+edge64(bx-u,by-v,cx-u,cy-v)+edge64(cx-u,cy-v,ax-u,ay-v);
+   field[v*512+u]+=Math.abs(area);
+  }
+ }
+ if(tops!==877)return false;
+ for(let j=0;j<field.length;j++)rgba[4*j+3]=Math.min(255,Math.round(field[j]*255));
+ for(let i=41348;i<=41533;i++)uv.setY(i,-64);
+ for(let i=41762;i<=45399;i++)uv.setY(i,-64);
+ texture.needsUpdate=true;
+ return true;
+}
 function chartArms60(geo,record,stock){
  if(!stock||record.tex!=='body'||record.group!=='static')return false;
  const {id,n,z,area}=record;
@@ -3625,6 +3857,7 @@ export async function loadInterior(meta,manifest,rig,progress){
     root.add(fixture);
    }
    const hide60=chartArms60(geo,record,stock60);
+   if(hide60&&record.id===18)print64(geo,record,stock60);
    const ink61=doors61(geo,record,walnut61);
    const cut63=panels63(geo,record,panel63);
    const mesh=new THREE.Mesh(geo,material(cut63?'wood63':ink61?'wood61':hide60?'rolled60':record.tex));

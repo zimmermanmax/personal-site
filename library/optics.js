@@ -1221,7 +1221,42 @@ vec3 plankLight(vec3 c,vec3 direct,float depth){
     }
    }
   }
-  return mix(c,old,keep);
+  // The centre ray, its bilinear footprint and the axial neighbours
+  // need 1.5 source texels of headroom. At the sensor rim a clamped
+  // texel can repeat one side of a bright edge into the other side.
+  // A turn can give that same ray an earlier complete observation.
+  vec3 resolve64=mix(c,old,keep);
+  vec2 rim64=min(at,1.-at)/px;
+  float here64=min(rim64.x,rim64.y);
+  if(here64<1.5&&history.y>.5&&history.x>=.9999&&history.z<.5&&motion<26.
+     &&frame.a>.999&&veil61<=0.&&(!woodland||diagLow48.a>.999)
+     &&min(min(samplea44.a,sampleb44.a),min(sampled44.a,samplee44.a))>.999){
+   vec2 earlier64=min(uv,1.-uv)/px;
+   float there64=min(earlier64.x,earlier64.y);
+   if(there64>max(.55,here64)&&min(past.a,prev.w)>.4){
+    ivec2 shape64=textureSize(previousMap,0);
+    vec2 addr64=(uv+previousJitter)*vec2(shape64)-.5;
+    ivec2 start64=ivec2(floor(addr64));
+    if(all(greaterThanEqual(start64,ivec2(0)))&&all(lessThan(start64+ivec2(1),shape64))){
+     // Reject unresolved foreground samples, moving tags, large depth
+     // changes and positions where interpolation lost the fine band.
+     vec4 prior64=vec4(texelFetch(previousMap,start64,0).a,
+       texelFetch(previousMap,start64+ivec2(1,0),0).a,
+       texelFetch(previousMap,start64+ivec2(0,1),0).a,
+       texelFetch(previousMap,start64+ivec2(1),0).a);
+     vec4 dz64=abs(prior64-prev.w)/prev.w;
+     float spread64=max(max(dz64.x,dz64.y),max(dz64.z,dz64.w));
+     vec2 t64=fract(addr64);
+     vec2 response64=max(vec2(0.),1.-4.*t64*(1.-t64));
+     float trust64=response64.x*response64.y*(1.-smoothstep(.013,.036,spread64));
+     float missed64=1.-smoothstep(.34,1.5,here64);
+     float complete64=smoothstep(max(.55,here64),1.5,there64);
+     float share64=trust64*missed64*complete64*(1.-smoothstep(12.,26.,motion));
+     return mix(resolve64,past.rgb,.84*share64);
+    }
+   }
+  }
+  return resolve64;
  }
 #endif
 void main(){

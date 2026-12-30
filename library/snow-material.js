@@ -42,6 +42,15 @@ const atmosphere = /* glsl */`
     vec3 scatter = horizon(path / dist) * mix(.42,.84,extinction);
     float inside=1.-smoothstep(1.65,4.57,cameraPosition.z);
     scatter*=mix(1.,.37,inside);
+    // At the north glazing a sheltered stand of spruce interrupts the
+    // in-scattering from the sky. The sky itself keeps its luminance.
+    float north64=smoothstep(.09,.61,-path.z/max(.1,dist));
+    float stand64=windowLight()*north64*smoothstep(1.6,4.4,-p.z-8.4);
+    float bank64=stand64*smoothstep(.15,.94,p.y);
+    scatter*=1.-.82*bank64;
+    #if defined(EVERGREEN) || defined(BARK) || defined(TRANSPLANT)
+      c*=1.-.39*bank64;
+    #endif
     return throughWindows(mix(c,scatter,extinction),path/max(dist,.001),dist);
   }
   vec3 sky(vec3 dir) {
@@ -75,7 +84,7 @@ export function winterSky(uniforms) {
       varying vec3 vDir;
       void main(){
         vec3 dir=normalize(vDir);
-        gl_FragColor=vec4(throughWindows(sky(dir),dir,100.)*mix(1.,.48,windowLight()),1.);
+        gl_FragColor=vec4(throughWindows(sky(dir),dir,100.)*mix(1.,.48+.278*smoothstep(.09,.41,-dir.z),windowLight()),1.);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`
@@ -90,6 +99,13 @@ export function winterSky(uniforms) {
 
 const vertexShader = /* glsl */`
   attribute float lightSample;
+  #if defined(REED64) && defined(RESOLVE_STEM_DEPTH)
+    attribute vec4 stemBase64,stemTip64;
+    uniform vec2 sensor64;
+    varying vec2 side64,pitch64;
+    vec2 screen64(vec4 q){return q.xy*(.5*sensor64/q.w);}
+    vec2 transverse64(vec2 d){return vec2(-d.y,d.x)*inversesqrt(max(1.e-12,dot(d,d)));}
+  #endif
   #ifdef TRANSPLANT
     attribute float sourcePart;
     varying float vRole;
@@ -121,6 +137,39 @@ const vertexShader = /* glsl */`
       vCoordinates=uv;
     #endif
     gl_Position=projectionMatrix*viewMatrix*vec4(vPoint,1.);
+    #if defined(REED64) && defined(RESOLVE_STEM_DEPTH)
+      side64=pitch64=vec2(0.);
+      if(sensor64.x>0.){
+        // Project the two original sides. Add raster support only
+        // across the stem, keeping both ends on the measured path.
+        vec3 a64=stemBase64.xyz,b64=stemTip64.xyz;
+        vec2 across64=transverse64(a64.xz-b64.xz);
+        mat4 transform64=projectionMatrix*viewMatrix*modelMatrix;
+        vec4 e64=transform64*vec4(across64.x,0.,across64.y,0.);
+        vec4 root64=transform64*vec4(a64,1.),tip64=transform64*vec4(b64,1.);
+        if(min(root64.w,tip64.w)>.04){
+          vec2 a0=screen64(root64-e64*abs(stemBase64.w));
+          vec2 a1=screen64(root64+e64*abs(stemBase64.w));
+          vec2 b0=screen64(tip64-e64*stemTip64.w);
+          vec2 b1=screen64(tip64+e64*stemTip64.w);
+          vec2 along64=(b0-a0)+(b1-a1);
+          vec2 n64=transverse64(along64);
+          float inward64=sign(dot(n64,(a1-a0)+(b1-b0)));
+          vec2 first64=inward64*transverse64(b0-a0);
+          vec2 second64=-inward64*transverse64(b1-a1);
+          if(dot(along64,along64)>.04&&inward64!=0.
+              &&min(dot(first64,first64),dot(second64,second64))>.99){
+            vec2 shift64=n64*(.72*inward64*sign(stemBase64.w));
+            vec2 point64=screen64(gl_Position)+shift64;
+            // Multiplying by w undoes perspective interpolation for
+            // screen distances after multiplication by gl_FragCoord.w.
+            side64=vec2(dot(point64-a0,first64),dot(point64-a1,second64))*gl_Position.w;
+            pitch64=max(abs(vec2(first64.x,second64.x)),abs(vec2(first64.y,second64.y)));
+            gl_Position.xy+=2.*shift64*gl_Position.w/sensor64;
+          }
+        }
+      }
+    #endif
   }
 `;
 
@@ -162,6 +211,17 @@ const parameters=/* glsl */`
   uniform vec3 diffuse;
   uniform sampler2D shootMask;
   uniform float winterLens53;
+  #if defined(REED64) && defined(RESOLVE_STEM_DEPTH)
+    varying vec2 side64,pitch64;
+    // Exact fraction of a square sensor pixel on the positive side
+    // of a straight line with a unit normal and major component a.
+    float sideArea64(float d,float a){
+      float b=sqrt(max(0.,1.-a*a));
+      if(abs(d)<=.5*(a-b))return .5+d/a;
+      float tail=max(0.,.5*(a+b)-abs(d));
+      return .5+sign(d)*(.5-.5*tail*tail/max(1.e-7,a*b));
+    }
+  #endif
   #ifdef TRANSPLANT
     varying float vRole;
   #endif
@@ -241,6 +301,15 @@ const surface=/* glsl */`
         vec2 nearby=textureLod(woodlandFloor,uv,2.35).rg;
         float grounded=smoothstep(.18,.69,sunSky.y);
         sunSky.x=mix(sunSky.x,nearby.x,.085*snow*grounded);
+        // Snow within the first metres of the north wall is in soft
+        // shade. Average incident radiance over the visible sky cone.
+        // Keep unfiltered contact at the foot of trees.
+        float side64=smoothstep(-1.81,.11,min(p.x,9.-p.x));
+        float strip64=smoothstep(8.27,8.73,-p.z)*(1.-smoothstep(13.6,16.7,-p.z));
+        float exposure64=windowLight()*side64*strip64*snow*grounded;
+        vec2 soft64=textureLod(woodlandFloor,uv,4.17).rg;
+        sunSky.x=mix(sunSky.x,soft64.x,.96*exposure64);
+        sunSky.y=mix(sunSky.y,soft64.y,.662*exposure64);
         sunSky.y*=.64+.36*grounded;
         sunSky.x*=.24+.76*grounded;
         sheen=.023*snow;
@@ -440,6 +509,15 @@ const surface=/* glsl */`
       vec3 radiance=albedo*(bounce*mix(1.,.51,interior)+direct*mix(1.,.213,interior));
       radiance+=vec3(.97,.91,.83)*sheen*exposed*pow(max(0.,dot(normalize(sunDir+eye),n)),12.);
     #endif
+
+    #if defined(REED64) && defined(RESOLVE_STEM_DEPTH)
+      if(pitch64.x>.5){
+        vec2 dist64=side64*gl_FragCoord.w;
+        alpha=clamp(sideArea64(dist64.x,pitch64.x)+sideArea64(dist64.y,pitch64.y)-1.,0.,1.);
+        if(alpha<.001)discard;
+      }
+      gl_FragDepth=gl_FragCoord.z;
+    #endif
     gl_FragColor=vec4(air(radiance,p)*mix(vec3(1.),vec3(.853,.896,.927),windowLight()),alpha);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
@@ -449,8 +527,10 @@ const surface=/* glsl */`
 export function applySnowMaterial(material, uniforms, type) {
   const features=type.split(' ').map(k=>'#define '+k+'\n').join('');
   const fragment=features+atmosphere+parameters+(type==='WATER'?creek:'')+surface;
+  const reed64=type==='VERGE REED64';
+  const aperture64=reed64?{value:new THREE.Vector2()}:null;
   material.alphaToCoverage=false;
-  if(type==='BARK'||type==='EVERGREEN'||type==='BOUGH_SNOW'||type==='TRANSPLANT'){
+  if(reed64||type==='BARK'||type==='EVERGREEN'||type==='BOUGH_SNOW'||type==='TRANSPLANT'){
     // Keep depth writes and opaque ordering. RGB gets fractional branch
     // coverage, while the history mask in alpha stays static.
     material.blending=THREE.CustomBlending;
@@ -459,7 +539,7 @@ export function applySnowMaterial(material, uniforms, type) {
     material.blendSrcAlpha=THREE.ZeroFactor;
     material.blendDstAlpha=THREE.OneFactor;
   }
-  if(type==='BARK'){
+  if(reed64||type==='BARK'){
     // Three keys its programs before onBeforeCompile. Choose the
     // define here so a warm-up or another render target cannot
     // leave the single-sample lens using a cached fallback shader.
@@ -469,6 +549,16 @@ export function applySnowMaterial(material, uniforms, type) {
       const target=renderer.getRenderTarget();
       const sensor=target?.samples===0&&target.depthTexture?.type===THREE.UnsignedIntType
         &&target.texture?.type===THREE.HalfFloatType&&renderer.extensions.has('EXT_color_buffer_float');
+      if(reed64){
+        if(sensor){
+          // The four native phases sample x and y at ±1/8 and ±3/8.
+          // Complete each marginal with its own quarter-pixel support.
+          // A moving exposure has one sample over the full sensor cell.
+          const grid64=winterLens53.value>.5?1:4;
+          aperture64.value.set(target.width*grid64,target.height*grid64);
+        }
+        else aperture64.value.set(0,0);
+      }
       if(!!this.defines?.RESOLVE_STEM_DEPTH===sensor)return;
       this.defines={...this.defines};
       if(sensor)this.defines.RESOLVE_STEM_DEPTH=1;
@@ -479,6 +569,7 @@ export function applySnowMaterial(material, uniforms, type) {
   material.onBeforeCompile=shader=>{
     Object.assign(shader.uniforms,uniforms);
     shader.uniforms.winterLens53=winterLens53;
+    if(reed64)shader.uniforms.sensor64=aperture64;
     shader.vertexShader=features+vertexShader;
     shader.fragmentShader=fragment;
   };

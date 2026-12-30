@@ -10,6 +10,15 @@ export function winterCanopy(exterior, uniforms, heightAt, random, specimens, pr
   const tau=Math.PI*2;
   function patch(name,rgb,type){
     const pos=[],idx=[],light=[];
+    const reed64=type==='VERGE REED64',bases64=[],tips64=[];
+    function stem64(a,b,r,s){
+      if(!reed64)return;
+      // One sign per side. Positions and widths remain in metres.
+      for(const side of [-1,1,1,-1]){
+        bases64.push(a[0],a[1],a[2],side*r);
+        tips64.push(b[0],b[1],b[2],s);
+      }
+    }
     function point(x,y,z,illumination=0xbb){
       pos.push(x,y,z);
       light.push(illumination);
@@ -21,16 +30,22 @@ export function winterCanopy(exterior, uniforms, heightAt, random, specimens, pr
       geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
       geo.setAttribute('lightSample',new THREE.Uint8BufferAttribute(light,1));
       geo.setIndex(idx);geo.computeVertexNormals();
+      if(reed64){
+        geo.setAttribute('stemBase64',new THREE.Float32BufferAttribute(bases64,4));
+        geo.setAttribute('stemTip64',new THREE.Float32BufferAttribute(tips64,4));
+      }
       const mat=new THREE.MeshStandardMaterial({name,side:THREE.DoubleSide});
       mat.color.setRGB(...rgb);
       applySnowMaterial(mat,uniforms,type);
       const mesh=new THREE.Mesh(geo,mat);mesh.name=name;
+      // The fractional edge requires its true backdrop first.
+      if(reed64)mesh.renderOrder=902.5;
       mesh.raycast=()=>{};exterior.add(mesh);
     }
-    return {point,face,finish};
+    return {point,face,finish,stem64};
   }
   const drift=patch('Stream · banks of windblown snow',[.65,.76,.88],'VERGE DRIFT');
-  const reed=patch('Stream · golden sedges',[.248,.127,.052],'VERGE');
+  const reed=patch('Stream · golden sedges',[.248,.127,.052],'VERGE REED64');
   const twig=patch('Stream · winter twigs',[.094,.046,.025],'VERGE');
   const edge=patch('Woodland · snow beyond the drive',[.69,.75,.809],'DISTANT');
   const at=(x,z)=>4*(Math.floor((x+20)*w/64)+w*Math.floor((z+46)*h/90));
@@ -70,6 +85,7 @@ export function winterCanopy(exterior, uniforms, heightAt, random, specimens, pr
     }
   }
   function shoot(group,a,b,r,r2){
+    group.stem64(a,b,r,r2);
     const dx=b[0]-a[0],dz=b[2]-a[2],len=Math.hypot(dx,dz)||1;
     const x=dz/len,z=-dx/len;
     const i=group.point(a[0]-r*x,a[1],a[2]-r*z);
