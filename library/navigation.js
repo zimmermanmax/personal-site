@@ -16,9 +16,11 @@ export const places={
   gallery:{position:[2.2,1.05,4.85],look:[3.8,1.8,4.0]},
   writingDesk:{position:[3.59,2.54,1.65],look:[3.8,4.1,.88]},
   upstairsReading:{position:[3.3075735569000244, 1.707573652267456, 4.349999904632568],look:[6.136000633239746, 4.5360002517700195, 4.170000076293945],seated:true},
+  sports:{position:[1.04,1.053,EYE],look:[.18,1.047,1.754]},
   chess:{position:[3.55,6.6,EYE],look:[2.65,6.95,.7]},
 };
-export const LADDER={minY:2.4,maxY:7.65,initialY:null,boarding:6.18};
+export const LADDER={minY:2.4,maxY:7.65,initialY:7.60,boarding:7.60,alternate:6.10};
+export function restAt(p){return p.z<.5&&p.x<1.84&&p.y>6.85?LADDER.alternate:LADDER.initialY;}
 let ladderY=LADDER.initialY, motion=null, outdoor=()=>null, dynamics=[];
 const furniture=[
   [3.91,4.09,1.66,1.84],[7.06,7.24,1.66,1.84],
@@ -126,7 +128,7 @@ function outsideHeight(x,y){
   }
   return z;
 }
-export function floorAt(x,y,previous=0,stowed=ladderY===LADDER.initialY){
+export function floorAt(x,y,previous=0,ignoreLadder=false){
   if(dynamicBlocked(x,y,previous)||guardBlocked(x,y,previous))return null;
   if(previous>2.82){
     if(upstairsFurniture.some(a=>rect(x,y,a)))return null;
@@ -164,7 +166,7 @@ export function floorAt(x,y,previous=0,stowed=ladderY===LADDER.initialY){
   if(Math.hypot(Math.max(a-.39,0),Math.max(b-.38,0))<.105+RADIUS)return null;
   if(Math.hypot(x-3.15,y-3.022)<.215+RADIUS)return null;
   if(Math.hypot(x-3.75,y-5.2)<.59)return null;
-  if(!stowed&&x>.48&&x<1.84&&Math.abs(y-ladderY)<.59)return null;
+  if(!ignoreLadder&&x>.48&&x<1.84&&Math.abs(y-ladderY)<.59)return null;
   return 0;
 }
 export function stepPosition(pos,dx,dy){
@@ -175,7 +177,7 @@ export function stepPosition(pos,dx,dy){
   }
   return next;
 }
-export function validStandpoint(feet,stowed){const h=floorAt(feet.x,feet.y,feet.z,stowed);return h!==null&&Math.abs(h-feet.z)<=STEP;}
+export function validStandpoint(feet,ignoreLadder){const h=floorAt(feet.x,feet.y,feet.z,ignoreLadder);return h!==null&&Math.abs(h-feet.z)<=STEP;}
 export function mechanismClear(key,feet){
   if(key==='secret')return false; // Retained export group is now a fixed bookcase.
   if(key==='foyer')return feet.z>=2.48||!rect(feet.x,feet.y,[4.205,5.435,-2.983,-1.84]);

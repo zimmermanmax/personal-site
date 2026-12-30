@@ -1,3 +1,5 @@
+import { rememberView,stampLight } from './book-light.js';
+import { trackDesk } from './desk-shadow.js';
 import * as THREE from 'three';
 import { orderShelves, updateContact, shelfDetails, cutLeaves, shelfLight, wrap, setDusk } from './binding-tools.js';
 import { nearPress } from './binding-near.js';
@@ -35,6 +37,10 @@ export function createBooks(scene,records,layout){
     backs.setMatrixAt(i,m.compose(p,pose,d.set(w-2*board,h,.00628)));
     backs.setColorAt(i,color);
   });
+  stampLight(boards.geometry,items.flatMap(s=>[s,s]));
+  stampLight(backs.geometry,items);
+  stampLight(pages.geometry,items);
+  const syncDesk=trackDesk(items,pages);
   // These five instance channels and their order also drive the moving case.
   for(const mesh of [volumes,spines,boards,backs,pages]){
     mesh.receiveShadow=true;mesh.computeBoundingSphere();scene.add(mesh);
@@ -76,10 +82,10 @@ export function createBooks(scene,records,layout){
       attr.needsUpdate=true;
     }
   }
-  return {items,volumes,spines,boards,backs,pages,highlight,artwork,fittings,near,updateView:near.updateView,setDusk,held:null,hold(index){
+  return {items,volumes,spines,boards,backs,pages,highlight,artwork,fittings,near,updateView(camera){rememberView(camera);near.updateView(camera);},setDusk,held:null,hold(index){
     for(const restore of putBack)restore();putBack.length=0;
     updateContact(items,this.held,index);near.hold(index);this.held=index;
-    if(index===null)return;
+    if(index===null){syncDesk();return;}
     highlight.visible=false;
     shift(index,-200);
     const b=items[index];
@@ -87,6 +93,7 @@ export function createBooks(scene,records,layout){
       const s=items[i];
       if(s.p[1]>b.p[1]&&Math.hypot(s.p[0]-b.p[0],s.p[2]-b.p[2])<.085)shift(i,-b.width);
     }
+    syncDesk();
   },select(index){
     if(index===null){highlight.visible=false;return;}
     const s=items[index],c=new THREE.Vector3().fromArray(s.p),half=new THREE.Vector3().fromArray(s.d).multiplyScalar(.55);

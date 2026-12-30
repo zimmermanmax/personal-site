@@ -1,3 +1,4 @@
+import { stampLight } from './book-light.js';
 // Nearby shelves exchange their distant folded strips for the detailed press.
 // At most three local sheets are resident. One batch covers an entire row,
 // with every volume still independently removable, including on the door.
@@ -24,7 +25,7 @@ function printRow(run,texture){
       local.push(u,v);
       color.push(a.color.getX(j),a.color.getY(j),a.color.getZ(j));
       dye.push(ink.r,ink.g,ink.b);
-      cases.push(s.print.finish,0,s.depth,s.height);
+      cases.push(s.print.finish,0,s.width,s.height);
       shadow.push(...s.blocks);
     }
     for(const k of g.index.array)indices.push(base+k);
@@ -36,6 +37,7 @@ function printRow(run,texture){
     ['position',3,p],['normal',3,n],['uv',2,uv],['localPrint',2,local],['color',3,color],
     ['bindingSize',4,cases],['bindingDye',3,dye],['bindingContact',4,shadow]
   ])geometry.setAttribute(k,new THREE.Float32BufferAttribute(values,size));
+  stampLight(geometry,ranges);
   geometry.setIndex(indices);geometry.computeBoundingSphere();
   const material=new THREE.MeshStandardMaterial({map:texture,vertexColors:true,roughness:.64});
   material.onBeforeCompile=shader=>{

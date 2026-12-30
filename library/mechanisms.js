@@ -54,21 +54,15 @@ export function createMechanisms(room, manifest, nativeMotion, reducedMotion = f
     if (!(key in current)) throw new Error('Unknown room mechanism');
     current[key] = target[key] = key === 'secret' ? 0 : clamp(value); applyControl(key); room.updateMatrixWorld(true);
   }
-  // The carriage comes off the west rail when stored. It rests on
-  // three cradles under the gallery. Use the same rigid transform as the master.
+  // The wheels remain on the rail at the north bookcase between uses.
   const ladder=groups.get('WEB_MOVABLE_LADDER').node;
-  const dock=new THREE.Matrix4().makeTranslation(1.04,2.838,-1.146)
-    .multiply(new THREE.Matrix4().makeRotationZ(-Math.PI/2-.17))
-    .multiply(new THREE.Matrix4().makeTranslation(-1.55,-.08,0));
-  function setLadderY(y,docked=false){
-    if(docked)dock.decompose(ladder.position,ladder.quaternion,ladder.scale);
-    else{
-      ladder.position.set(0,0,-y);
-      ladder.quaternion.identity();ladder.scale.setScalar(1);
-    }
+  function setLadderY(y){
+    if(room.userData.railPosition)room.userData.railPosition.value=y;
+    ladder.position.set(0,0,-y);
+    ladder.quaternion.identity();ladder.scale.setScalar(1);
     ladder.updateMatrix();room.updateMatrixWorld(true);
   }
-  setLadderY(0,true);
+  setLadderY(7.60);
   setProgress('secret', 0);
   return {
     current, target,

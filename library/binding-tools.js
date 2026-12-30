@@ -1,3 +1,4 @@
+import { stampLight, finishLighting } from './book-light.js';
 // The shelf and the reader share these physical dimensions. Metres, with the
 // head at +Y and printed surface facing +Z in the unrolled press frame.
 import * as THREE from 'three';
@@ -54,11 +55,12 @@ export function updateContact(items,old,held){
   }
 }
 export function caseAttributes(g,records){
+  stampLight(g,records);
   const dims=new Float32Array(4*records.length),dye=new Float32Array(3*records.length);
   const contacts=new THREE.InstancedBufferAttribute(new Float32Array(records.length*4),4);
   records.forEach(({s,front,stamp},j)=>{
     const side=front==null?0:front?1:stamp?-2:-1;
-    dims.set([s.print.finish,side,s.depth,s.access==='desk'?-s.height:s.height],4*j);
+    dims.set([s.print.finish,side,front==null?s.width:s.depth,s.access==='desk'?-s.height:s.height],4*j);
     new THREE.Color(s.print.color).toArray(dye,j*3);
     contacts.setXYZW(j,...s.blocks);s.shadeRefs.push([contacts,j]);
   });
@@ -109,7 +111,7 @@ export function enrich(mat,{spine=false,near=false,held=null,side=0}={}){
     if(close)shader.uniforms.anisotropyVector={value:new THREE.Vector2(1,0)};
     const qualifiers=held?'uniform':'attribute';
     if(held){
-      shader.uniforms.bindingSize={value:new THREE.Vector4(held.print.finish,side,held.depth,held.height)};
+      shader.uniforms.bindingSize={value:new THREE.Vector4(held.print.finish,side,spine?held.width:held.depth,held.height)};
       shader.uniforms.bindingDye={value:new THREE.Color(held.print.color)};
       shader.uniforms.bindingContact={value:new THREE.Vector4(-1,-.12,-1,-.12)};
     }
@@ -148,11 +150,20 @@ export function enrich(mat,{spine=false,near=false,held=null,side=0}={}){
       float foil=ink*smoothstep(.08,.37,diffuseColor.r-diffuseColor.b)*smoothstep(.09,.33,diffuseColor.g)*step(1.5,coverKind);
       float joint=0.,occlusion=0.;
       ${spine?`
-        vec2 overlap=1.-smoothstep(vBindingContact.xz-.025,vBindingContact.xz+.021,vec2(unrolled.y));
-        vec2 pressure=smoothstep(vec2(-.007),vec2(.026),vBindingContact.yw);
-        vec2 edges=vec2(unrolled.x,1.-unrolled.x);
-        vec2 dark=overlap*(.085+.44*pressure)*(1.-smoothstep(vec2(.014),.11+.20*pressure,edges));
-        occlusion=dark.x+dark.y;
+        // Side distances and projecting neighbours are measured in metres.
+        // At high angles a ray can clear the head before it meets the side.
+        vec2 distEdge=vec2(unrolled.x,1.-unrolled.x)*vBindingSize.z;
+        vec2 relief=max(vec2(0.),vBindingContact.yw);
+        vec2 higher=(vBindingContact.xz-unrolled.y)*abs(vBindingSize.w);
+        vec2 wrapShade=smoothstep(vec2(-.006),vec2(.009),higher);
+        vec2 pen=.0028+.50*relief;
+        vec2 reach=relief*${held?'vec2(.6)':'(vBookLight.w<0.?vec2(1.12,.39):vec2(.39,1.12))'};
+        vec2 lipShade=(1.-smoothstep(reach-pen,reach+pen,distEdge))*smoothstep(vec2(.0003),vec2(.007),relief);
+        lipShade*=smoothstep(vec2(-.005),vec2(.013),higher-.48*distEdge);
+        vec2 contact=(1.-smoothstep(vec2(.0002),.006+.32*relief,distEdge))*wrapShade;
+        contact*=.085+.25*smoothstep(vec2(-.005),vec2(.023),vBindingContact.yw);
+        vec2 shade=contact+lipShade*mix(.26,.16,pressDusk);
+        occlusion=min(.62,shade.x+shade.y);
         joint=.16*(1.-smoothstep(0.,.019,abs(caseEdges.x-.047)));`:`
         vec2 neighbour=bindingSide>0.?vBindingContact.zw:vBindingContact.xy;
         float rise=(unrolled.y-neighbour.x)*abs(vBindingSize.w);
@@ -175,7 +186,7 @@ export function enrich(mat,{spine=false,near=false,held=null,side=0}={}){
       ${close?`
         // Fade pressed relief and directional polish where the print is
         // smaller than a pixel. All dimensions below are in metres.
-        vec2 pressMetres=vCaseUV*vec2(${spine?'.054':'vBindingSize.z'},abs(vBindingSize.w));
+        vec2 pressMetres=vCaseUV*vec2(vBindingSize.z,abs(vBindingSize.w));
         vec2 pressStep=vec2(length(dFdx(pressMetres)),length(dFdy(pressMetres)));
         float pressDetail=1.-smoothstep(.00055,.00195,max(pressStep.x,pressStep.y));
         float jacket=1.-step(.5,coverKind);
@@ -219,7 +230,7 @@ export function enrich(mat,{spine=false,near=false,held=null,side=0}={}){
     }
   };
   mat.customProgramCacheKey=()=>baseKey+'-bindery30-'+kind+(spine?'-spine':tooled?'-stamp':'-wrap');
-  return held?mat:shelfLight(mat);
+  return held?handLight(mat,true):shelfLight(mat,true);
 }
 
 // A turned jacket with a recessed joint. Its artwork is printed on the shaped
@@ -431,6 +442,7 @@ export function shelfDetails(scene,items){
     const g=cord?cordGeometry():endpaperGeometry();
     if(cord)g.setAttribute('yarn',new THREE.InstancedBufferAttribute(new Float32Array(records.map(r=>r.pitch)),1));
     const mat=cord?threadMaterial(true):new THREE.MeshStandardMaterial({vertexColors:true,roughness:.89});
+    stampLight(g,records);
     const mesh=new THREE.InstancedMesh(g,shelfLight(mat),records.length);
     mesh.name=cord?'Woven headbands and adhesive beads':'Mitered pastedowns';mesh.receiveShadow=true;
     for(const [index,r] of records.entries()){
@@ -451,7 +463,17 @@ export function shelfDetails(scene,items){
 // behind the gallery and the lowest shelves see less sky. Evaluate before
 // tone mapping on every room surface, preserving the independent reader lights.
 const shaded=new WeakSet();
-export function shelfLight(m){
+export function handLight(m,pressed=false){
+  if(shaded.has(m))return m;
+  shaded.add(m);
+  const previous=m.onBeforeCompile,key=m.customProgramCacheKey();
+  m.onBeforeCompile=(shader,renderer)=>{
+    previous.call(m,shader,renderer);
+    finishLighting(shader,hour,true,pressed);
+  };
+  m.customProgramCacheKey=()=>key+'-hand-30-'+pressed;return m;
+}
+export function shelfLight(m,pressed=false){
   if(shaded.has(m))return m;
   shaded.add(m);
   const previous=m.onBeforeCompile,key=m.customProgramCacheKey();
@@ -483,6 +505,7 @@ export function shelfLight(m){
     shader.fragmentShader='varying vec3 vShelfLight;\n'+shader.fragmentShader;
     shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`outgoingLight*=vShelfLight;
       #include <opaque_fragment>`);
+    finishLighting(shader,hour,false,pressed);
   };
-  m.customProgramCacheKey=()=>key+'-shelf-window-29';return m;
+  m.customProgramCacheKey=()=>key+'-shelf-window-30-'+pressed;return m;
 }

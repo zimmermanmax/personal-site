@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import {readInterior,loadInterior} from './interior.js';
 import { EYE, places, stepPosition, floorAt, shelfAccess, shelfView, ladderView, setLadderY, getLadderY, configureNavigation, refreshMechanisms, validStandpoint, mechanismClear, ladderClear } from './navigation.js';
 import {createMechanisms, attachMovingBooks} from './mechanisms.js';
-import {walkRoute,ladderStage,LADDER,readingAngle} from './navigation.js';
+import {walkRoute,ladderStage,restAt,readingAngle} from './navigation.js';
 import { createBooks, createInspection } from './books.js';
 import { createWoodland } from './woodland.js';
 import { createLighting } from './lighting.js';
@@ -18,7 +18,8 @@ const review=createReviewDiagnostics(['127.0.0.1','localhost','[::1]'].includes(
 let trail=null, destination=parameters.get('place')||'entrance', hour=parameters.get('light')==='dusk'?1:0;
 let stoodAt=null,bookScene,bookCamera;
 const ROOM_BASE='./assets/carriage-v20/room/';
-let lightingRig,crop,optics,hearthFire,mechanisms,movingBooks,curation={};
+import {createPanes} from './panes.js';
+let reflectWindows,lightingRig,crop,optics,hearthFire,mechanisms,movingBooks,curation={};
 const shelfNames={'to-read':'Want to read','currently-reading':'Currently reading','read':'Read'};
 let currentReads={links:{}},catalog=[],layout=[],books,room,renderer,scene,camera,weather,inspection;
 let selected=null,activeShelf='all',yaw=0,pitch=0,feet={x:4.8,y:2.4,z:0},seated=false,ladderMode=false,ready=false;
@@ -29,11 +30,46 @@ const pendingKeyTaps=new Set();
 const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
 const loadJSON=async url=>{const r=await fetch(url);if(!r.ok)throw new Error(`Could not load ${url}: ${r.status}`);return r.json();};
 function toast(message,duration=3300){$('hint').textContent=message;hintUntil=performance.now()+duration;}
-function releaseMouse(){trail=null;if(document.pointerLockElement)document.exitPointerLock();keys.clear();pendingKeyTaps.clear();}
+function releaseMouse(){trail=null;keys.clear();pendingKeyTaps.clear();}
 function canWalk(){return ready&&selected===null&&!$('search-dialog').open&&!$('help-dialog').open&&!ladderMode&&!seated;}
+let detailView=null,displayPieces,pieceMoved=false;
+function seePiece(index){
+  releaseMouse();
+  const helmet=index===-2;
+  const group=displayPieces.getObjectByName(helmet?'Field helmet':'Autographed ball');
+  group.position.copy(group.userData.home).add(new THREE.Vector3(.405,.012,0));
+  pieceMoved=true;
+  detailView={helmet,group,old:camera.position.clone(),yaw,pitch,fov:camera.fov,
+    center:group.position.toArray(),
+    turn:helmet?.49:.105,tilt:helmet?.105:.09};
+  framePiece(true);
+  canvas.style.cursor='grab';
+  toast(helmet?'Michigan State · Drag to turn the helmet':'Tom Izzo · Drag to turn the basketball',2150);
+  review.event(helmet?'helmet':'basketball');
+}
+function framePiece(fit=false){
+  if(!detailView)return;
+  const {center:[x,h,z],turn,tilt,helmet}=detailView;
+  const radius=.546,c=Math.cos(tilt)*radius;
+  camera.position.set(x+c*Math.cos(turn),h+radius*Math.sin(tilt),z-c*Math.sin(turn));
+  if(fit){
+    const vertical=helmet?.375:.348,horizontal=helmet?.409:.35;
+    camera.fov=Math.min(90,THREE.MathUtils.radToDeg(2*Math.atan(Math.max(vertical,horizontal/camera.aspect)/(2*radius))));
+    camera.updateProjectionMatrix();
+  }
+  setLook([x,h,z]);
+}
+function stepBack(){
+  if(!detailView)return;
+  const {group}=detailView;
+  group.position.copy(group.userData.home);group.quaternion.identity();pieceMoved=true;
+  camera.position.copy(detailView.old);camera.fov=detailView.fov;camera.updateProjectionMatrix();
+  yaw=detailView.yaw;pitch=detailView.pitch;detailView=null;
+  hovered=null;drag=null;updateLook();$('hint').textContent='';
+}
 function walkBy(f,s,dt){
   const length=Math.hypot(f,s);if(!length||!canWalk())return;
-  hoverDirty=true;f/=length;s/=length;
+  stepBack();hoverDirty=true;f/=length;s/=length;
   feet=stepPosition(feet,(-Math.sin(yaw)*f+Math.cos(yaw)*s)*dt*1.65,(Math.cos(yaw)*f+Math.sin(yaw)*s)*dt*1.65);
   camera.position.x=feet.x;camera.position.z=-feet.y;camera.position.y=THREE.MathUtils.damp(camera.position.y,feet.z+EYE,18,dt);
 }
@@ -48,18 +84,22 @@ function sizeRenderer(){
 }
 function enterPlace(name){
   if(!ready||!Object.hasOwn(places,name))return false;
-  const place=places[name];camera.fov=64;camera.updateProjectionMatrix();
+  stepBack();const place=places[name];camera.fov=64;camera.updateProjectionMatrix();
   const next={x:place.position[0],y:place.position[1],z:place.position[2]-(place.seated?1.17:EYE)};
+  if(name==='sports'&&camera.aspect<1.15)
+   next.x=Math.max(next.x,Math.min(2.72,.205+.968/camera.aspect));
   if(!place.seated){const h=floorAt(next.x,next.y,next.z,true);if(h===null){toast('This route is temporarily blocked.');return false;}next.z=h;}
-  closeBook(false);releaseMouse();parkLadder();ladderMode=false;seated=!!place.seated;feet=next;
+  closeBook(false);releaseMouse();parkLadder(next);ladderMode=false;seated=!!place.seated;feet=next;
   camera.position.set(feet.x,feet.z+(seated?1.17:EYE),-feet.y);setLook([place.look[0],place.look[2],-place.look[1]]);
   if(name==='porch'){mechanisms.setTarget('foyer',true);syncMovingParts();}
-  stoodAt=null;syncSeat();$('ladder').textContent='Ladder';toast(name==='porch'?'Walk through the entrance into the foyer.':seated?'Use Stand up or a movement key to leave the chair.':name==='arrival'?'Follow the path to the porch. Use Explore to open the entrance.':'Drag to look. Select a book on the shelf.');review.event(name);return true;
+  stoodAt=null;syncSeat();$('ladder').textContent='Ladder';toast(name==='sports'?'Select the helmet or basketball to look closer.':name==='porch'?'Walk through the entrance into the foyer.':seated?'Use Stand up or a movement key to leave the chair.':name==='arrival'?'Follow the path to the porch. Use Explore to open the entrance.':'Drag to look. Select a book on the shelf.');review.event(name);return true;
 }
-function parkLadder(){
-  if(getLadderY()===LADDER.initialY)return;
-  setLadderY(LADDER.initialY);mechanisms.setLadderY(getLadderY(),true);
-  $('ladder').textContent='Ladder';refreshMechanisms();hoverDirty=true;
+function parkLadder(stand=feet){
+  const y=restAt(stand);
+  $('ladder').textContent='Ladder';
+  if(Math.abs(getLadderY()-y)<1e-5)return;
+  setLadderY(y);mechanisms.setLadderY(y);
+  refreshMechanisms();hoverDirty=true;
 }
 function syncSeat(){
   $('seat').textContent=seated?'Stand up':'Sit by fire';
@@ -95,7 +135,7 @@ function startRoute(){
 }
 function approachFire(){
   if(!ready){destination='fireside';$('loading-fire').lastChild.textContent='Starting at the fire…';return;}
-  closeBook();releaseMouse();
+  stepBack();closeBook();releaseMouse();
   if(reduced){enterPlace('fireside');return;}
   if(ladderMode)toggleLadder();
   if(seated)leaveSeat();
@@ -144,6 +184,7 @@ function followTrail(dt){
   }
 }
 function quiet(){
+  document.querySelector('.room-actions').open=false;
   const hidden=document.body.classList.toggle('quiet');
   $('quiet').setAttribute('aria-pressed',String(hidden));
   $('quiet').title=hidden?'Show controls (H)':'Hide controls (H)';
@@ -156,7 +197,7 @@ function lightButton(){
 $('light').onclick=()=>{hour=1-hour;lightButton();};
 $('to-fire').onclick=approachFire;$('loading-fire').onclick=approachFire;
 $('seat').onclick=toggleSeat;$('quiet').onclick=quiet;
-function openSearch(){releaseMouse();if(!$('search-dialog').open)$('search-dialog').showModal();renderResults();$('query').focus();}
+function openSearch(){document.querySelector('.room-actions').open=false;releaseMouse();if(!$('search-dialog').open)$('search-dialog').showModal();renderResults();$('query').focus();}
 function filteredBooks(query=$('query').value,shelf=activeShelf){const q=query.trim().toLocaleLowerCase();return catalog.filter(b=>(shelf==='all'||b.shelf===shelf)&&(!q||`${b.title} ${b.author} ${curation.sectionLabels?.[layout.find(s=>s.bookId===b.id)?.section]||''}`.toLocaleLowerCase().includes(q)));}
 function textElement(tag,content,className){const e=document.createElement(tag);e.textContent=content;if(className)e.className=className;return e;}
 function renderResults(){
@@ -169,7 +210,7 @@ function renderResults(){
 }
 function selectBook(id){
   const b=catalog.find(x=>x.id===String(id));if(!b)throw new Error('Book not found.');
-  releaseMouse();$('search-dialog').close();if(selected===null&&camera)returnView={position:camera.position.clone(),yaw,pitch,feet:{...feet},seated,ladderMode};
+  stepBack();releaseMouse();$('search-dialog').close();if(selected===null&&camera)returnView={position:camera.position.clone(),yaw,pitch,feet:{...feet},seated,ladderMode};
   selected=b.id;inspection?.dispose();inspection=null;if(lightingRig)lightingRig.inspection.visible=true;
   $('book-title').textContent=b.title;$('book-author').textContent=`by ${b.author}`;$('book-shelf').textContent=shelfNames[b.shelf]||b.shelf;
   $('book-rating').textContent=b.rating?'★'.repeat(Math.max(0,Math.min(5,Number(b.rating))))+'☆'.repeat(5-Math.max(0,Math.min(5,Number(b.rating)))):'Not yet rated';
@@ -246,17 +287,17 @@ function goToBook(){
   syncSeat();$('ladder').textContent=ladderMode?'Climb down':'Ladder';toast(ladderMode?'At the upper shelves · Choose Climb down to return.':slot.access==='desk'?'Your current read is on the desk. Select it to pick it up.':'Your book is here. Select its spine to pick it up.');review.event('book-shelf');return true;
 }
 function toggleLadder(){
-  if(!ready)return;closeBook(false);releaseMouse();
+  if(!ready)return;stepBack();closeBook(false);releaseMouse();
   if(ladderMode){
     const next=ladderStage(getLadderY());
     if(!next){toast('The ladder landing is blocked.');return;}
     ladderMode=false;seated=false;feet=next;parkLadder();
     camera.position.set(feet.x,EYE,-feet.y);setLook([.25,1.52,-feet.y]);
-    toast('Back on the floor. The ladder is put away.');review.event('ladder-stowed');
+    toast('Back on the floor.');review.event('ladder-landing');
   }else{
     // Free climbing always starts north of the hearth. A catalogue request
     // can still bring the ladder to an individual upper book by the chair.
-    const y=feet.y>=5.94&&feet.y<=7.65?feet.y:LADDER.boarding;
+    const y=getLadderY();
     const stage=ladderStage(y);
     if(!stage){toast('The ladder approach is blocked.');return;}
     boardLadder(ladderView(y),stage);
@@ -293,9 +334,7 @@ $('help').onclick=()=>{releaseMouse();$('help-dialog').showModal();};$('put-back
 $('zoom-book').onclick=()=>{const expanded=document.body.classList.toggle('book-enlarged');$('zoom-book').textContent=expanded?'Return to details':'Enlarge book';positionInspection();};
 $('close-book-view').onclick=()=>closeBook();
 $('turn-book').onclick=()=>{if(!inspection)return;const back=Math.cos(inspection.group.rotation.y)>=0;inspection.group.rotation.set(-.035,back?Math.PI:0,0);$('turn-book').textContent=back?'Show front':'Show back';positionInspection();};
-$('walk').onclick=async()=>{if(!ready)return;if(selected!==null)closeBook();canvas.focus();try{await canvas.requestPointerLock();}catch{toast('Mouse lock is unavailable. Drag to look and use WASD to walk.');}};
-document.addEventListener('pointerlockchange',()=>{hoverDirty=true;const locked=document.pointerLockElement===canvas;$('crosshair').hidden=!locked;$('walk').textContent=locked?'Esc to release mouse':'Walk with mouse';});
-window.addEventListener('keydown',e=>{const isInput=/INPUT|TEXTAREA|SELECT/.test(e.target.tagName);if(e.key==='Escape'){trail=null;closeBook();document.querySelector('.room-actions').open=false;keys.clear();pendingKeyTaps.clear();return;}if(isInput)return;if(e.key==='/'){e.preventDefault();openSearch();return;}if($('search-dialog').open||$('help-dialog').open)return;const key=e.key.toLowerCase();if(!e.repeat&&key==='h'&&selected===null){quiet();return;}if(['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright'].includes(key)){e.preventDefault();trail=null;if(selected!==null)return;if(seated)leaveSeat();if(!keys.has(key))pendingKeyTaps.add(key);keys.add(key);}});
+window.addEventListener('keydown',e=>{const isInput=/INPUT|TEXTAREA|SELECT/.test(e.target.tagName);if(e.key==='Escape'){if(!document.querySelector('.room-actions').open&&!$('help-dialog').open&&!$('search-dialog').open)stepBack();trail=null;closeBook();document.querySelector('.room-actions').open=false;keys.clear();pendingKeyTaps.clear();return;}if(isInput)return;if(e.key==='/'){e.preventDefault();openSearch();return;}if($('search-dialog').open||$('help-dialog').open)return;const key=e.key.toLowerCase();if(!e.repeat&&key==='h'&&selected===null){quiet();return;}if(['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright'].includes(key)){e.preventDefault();trail=null;if(selected!==null)return;if(seated)leaveSeat();if(!keys.has(key))pendingKeyTaps.add(key);keys.add(key);}});
 window.addEventListener('keyup',e=>{
   const key=e.key.toLowerCase();
   // A quick tap can start and finish between two rendered frames.
@@ -311,17 +350,40 @@ document.addEventListener('visibilitychange',()=>{keys.clear();pendingKeyTaps.cl
 document.querySelectorAll('[data-move]').forEach(b=>{const key={forward:'w',left:'a',back:'s',right:'d'}[b.dataset.move];b.addEventListener('pointerdown',e=>{e.preventDefault();trail=null;if(seated)leaveSeat();b.setPointerCapture(e.pointerId);keys.add(key);});for(const event of ['pointerup','pointercancel','lostpointercapture'])b.addEventListener(event,()=>keys.delete(key));});
 canvas.addEventListener('pointerdown',e=>{if(!ready)return;trail=null;canvas.focus();drag={x:e.clientX,y:e.clientY,lastX:e.clientX,lastY:e.clientY,moved:0,id:e.pointerId};canvas.setPointerCapture(e.pointerId);});
 canvas.addEventListener('pointermove',e=>{if(!ready)return;hoverDirty=true;pointer.set(e.clientX/innerWidth*2-1,-e.clientY/innerHeight*2+1);
-  const locked=document.pointerLockElement===canvas;if(!drag&&!locked)return;
-  const dx=locked?e.movementX:e.clientX-drag.lastX,dy=locked?e.movementY:e.clientY-drag.lastY;
+  if(!drag)return;
+  const dx=e.clientX-drag.lastX,dy=e.clientY-drag.lastY;
   if(drag){drag.lastX=e.clientX;drag.lastY=e.clientY;drag.moved+=Math.abs(dx)+Math.abs(dy);}
   if(inspection){inspection.group.rotation.y+=dx*.008;inspection.group.rotation.x=THREE.MathUtils.clamp(inspection.group.rotation.x+dy*.008,-1.35,1.35);positionInspection();}
-  else{const direction=locked?-1:1;yaw+=dx*.003*direction;pitch+=dy*.003*direction;updateLook();}
+  else if(detailView){
+    const d=detailView;
+    const axis=new THREE.Vector3(0,1,0).applyQuaternion(camera.quaternion);
+    d.group.rotateOnWorldAxis(axis,dx*.008);
+    axis.set(1,0,0).applyQuaternion(camera.quaternion);
+    d.group.rotateOnWorldAxis(axis,dy*.008);pieceMoved=true;
+  }else{yaw+=dx*.003;pitch+=dy*.003;updateLook();}
 });
-canvas.addEventListener('pointerup',e=>{if(!ready)return;if(drag&&drag.moved<8&&selected===null){pointer.set(e.clientX/innerWidth*2-1,-e.clientY/innerHeight*2+1);const index=pickBook();if(index!==null)selectBook(books.items[index].bookId);}drag=null;});
+canvas.addEventListener('pointerup',e=>{if(!ready)return;if(drag&&drag.moved<8&&selected===null){pointer.set(e.clientX/innerWidth*2-1,-e.clientY/innerHeight*2+1);const index=detailView?null:pickBook();if(index===-1)toggleLadder();else if(index===-2||index===-3)seePiece(index);else if(index!==null)selectBook(books.items[index].bookId);}drag=null;});
 canvas.addEventListener('pointercancel',()=>{drag=null;});
 function pickBook(){
-  if(!books)return null;crop(camera);camera.updateWorldMatrix(true,false);room?.updateWorldMatrix(true,true);if(document.pointerLockElement===canvas)pointer.set(0,0);raycaster.setFromCamera(pointer,camera);
-  return visibleBookHit(raycaster,books.volumes,room);
+  if(!books)return null;crop(camera);camera.updateWorldMatrix(true,false);room?.updateWorldMatrix(true,true);raycaster.setFromCamera(pointer,camera);
+  const book=visibleBookHit(raycaster,books.volumes,room);
+  if(book!==null||ladderMode)return book;
+  const ladder=room.getObjectByName('WEB_MOVABLE_LADDER');
+  const rung=ladder&&raycaster.intersectObject(ladder,true)[0];
+  // Test the complete piece before looking along a ray for obstructions.
+  const prop=!seated&&displayPieces&&raycaster.intersectObject(displayPieces,true)[0];
+  const hit=prop&&(!rung||prop.distance<rung.distance)?prop:rung;
+  if(!hit||hit.distance>10)return null;
+  const far=raycaster.far;
+  try{
+    raycaster.far=hit.distance-.002;
+    const blocked=raycaster.intersectObject(room,true).some(h=>{
+      const material=Array.isArray(h.object.material)?h.object.material[h.face.materialIndex]:h.object.material;
+      // A stroke of the signature is just above the leather cover.
+      return !material.transparent&&!(hit===prop&&h.distance>hit.distance-.005);
+    });
+    return blocked?null:hit===rung?-1:hit.point.y<1.78?-2:-3;
+  }finally{raycaster.far=far;}
 }
 
 async function initialize(){
@@ -349,7 +411,7 @@ async function initialize(){
     const interior=readInterior().then(meta=>loadInterior(meta,manifest,lightingRig,p=>{$('load-progress').value=12+64*p;}));
     books=createBooks(scene,catalog,layout);
     const [inside,landscape]=await Promise.all([interior,outdoors,books.artwork.ready]);
-    room=inside;weather=landscape;scene.add(room);
+    room=inside;displayPieces=room.getObjectByName('Signed basketball and Michigan State helmet');weather=landscape;scene.add(room);
     $('load-status').textContent='Settling the books on their shelves…';$('load-progress').value=92;
     hearthFire=createHearthFire(scene,room,{reducedMotion:reduced});hearthFire.light.castShadow=false;
     if(optics.hdr)hearthFire.group.traverse(m=>{
@@ -360,6 +422,7 @@ async function initialize(){
       m.material.defines={...m.material.defines,RADIANCE:1};
     });
     crop=createVisibility(room,weather.exterior);
+    reflectWindows=createPanes(renderer,scene,room,crop,weather,optics);
     mechanisms=createMechanisms(room,manifest,nativeMotion,reduced);
     movingBooks=attachMovingBooks(books,manifest,mechanisms);
     configureNavigation(mechanisms,weather.surfaces);syncMovingParts();
@@ -390,24 +453,46 @@ function frame(now){
     crop(camera);books.updateView(camera);
     if(!reduced)weather.update(dt,time);
     hearthFire.update(time);lightingRig.pulse.value=hearthFire.flicker.value;
-    if(!trail&&!keys.size&&selected===null&&hoverDirty&&now-lastHover>130&&!drag){lastHover=now;hoverDirty=false;const index=pickBook();if(index!==hovered){hovered=index;canvas.style.cursor=index===null?'grab':'pointer';if(index!==null)toast(`${books.items[index].book.title} · Select to pick up`,600);}}
-    if(now>hintUntil)$('hint').textContent='';optics.render(scene,camera,mechanismMoved,selected,getLadderY());
+    if(!detailView&&!trail&&!keys.size&&selected===null&&hoverDirty&&now-lastHover>130&&!drag){lastHover=now;hoverDirty=false;const index=pickBook();if(index!==hovered){hovered=index;canvas.style.cursor=index===null?'grab':'pointer';if(index===-1)toast('Climb the ladder',750);else if(index===-2||index===-3)toast(index===-2?'Look closer at the helmet':'Look closer at the signed basketball',950);else if(index!==null)toast(`${books.items[index].book.title} · Select to pick up`,600);}}
+    reflectWindows(camera,now,lightingRig.dusk.value,selected,getLadderY(),mechanisms.current,mechanismMoved);
+    syncContext();if(now>hintUntil)$('hint').textContent='';optics.render(scene,camera,mechanismMoved||pieceMoved,selected,getLadderY());pieceMoved=false;
     if(inspection){
       renderer.autoClear=false;renderer.clearDepth();renderer.render(bookScene,bookCamera);renderer.autoClear=true;
     }
     review.frame(now);
   }requestAnimationFrame(frame);
 }
-window.addEventListener('resize',()=>{if(!renderer||!camera)return;hoverDirty=true;camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();sizeRenderer();positionInspection();});
+window.addEventListener('resize',()=>{if(!renderer||!camera)return;hoverDirty=true;camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();sizeRenderer();framePiece(true);positionInspection();});
 canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();ready=false;releaseMouse();$('loading-fire').hidden=true;$('loading').hidden=false;$('load-status').textContent='The room paused. Refresh to reopen it, or browse the books below.';$('loading-search').hidden=false;});
 initialize();
 canvas.addEventListener('wheel',event=>{
   if(!ready||selected!==null)return;
   event.preventDefault();
-  camera.fov=THREE.MathUtils.clamp(camera.fov+event.deltaY*(event.deltaMode ? .85 : .058),32,78);
+  camera.fov=THREE.MathUtils.clamp(camera.fov+event.deltaY*(event.deltaMode ? .85 : .058),detailView?19:32,detailView?90:78);
   camera.updateProjectionMatrix();hoverDirty=true;
 },{passive:false});
 document.addEventListener('pointerdown',e=>{
   const panel=document.querySelector('.room-actions');
   if(!panel.contains(e.target))panel.open=false;
+});
+
+const routeMenu=document.querySelector('.room-actions'),quick=$('context');
+function syncContext(){
+  const label=detailView?'Put back':ladderMode?'Climb down':seated?'Stand up':!trail&&feet.z<.3&&Math.hypot(feet.x-1.67,feet.y-4.275)<1.16?'Sit by fire':'';
+  if(quick.textContent!==label){quick.textContent=label;quick.hidden=!label;}
+}
+quick.onclick=()=>{
+  if(detailView)stepBack();
+  else if(ladderMode)toggleLadder();
+  else toggleSeat();
+  canvas.focus({preventScroll:true});
+};
+routeMenu.addEventListener('click',event=>{
+  if(event.target.closest('button')){
+    routeMenu.open=false;
+    if(!$('help-dialog').open)routeMenu.querySelector('summary').focus({preventScroll:true});
+  }
+});
+routeMenu.addEventListener('toggle',()=>{
+  if(routeMenu.open)routeMenu.querySelector('.explore-body').scrollTop=0;
 });

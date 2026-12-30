@@ -1,9 +1,10 @@
+import { stampLight } from './book-light.js';
 // Held books use physical metres below one common camera scale. The native
 // Blender meshes use X for the stack, Y toward the spine and Z toward the head.
 // In the reader the front faces the camera and the spine sits on its left.
 import * as THREE from 'three';
 import { paintBookBack, createShelfPaperMaterial } from './book-finish.js';
-import { enrich, grain, nativeFold, handDetails, nativeCordMaterial, jacketGeometry, cutLeaves, wrap, shelfLight } from './binding-tools.js';
+import { enrich, grain, nativeFold, handDetails, nativeCordMaterial, jacketGeometry, cutLeaves, wrap, shelfLight, handLight } from './binding-tools.js';
 import { stock, finishRoughness, signatures, boardGeometry, detailTile } from './shelf-press.js';
 
 const loader=new THREE.TextureLoader();
@@ -136,6 +137,8 @@ export function heldBook(book,slot){
   materials.add(paper);
   const cords=nativeCordMaterial();materials.add(cords);
   const fittings=handDetails(binding,copy);
+  handLight(leather);handLight(paper);handLight(cords);
+  binding.traverse(obj=>{if(obj.isMesh)handLight(obj.material);});
   const spineTexture=canvasTexture(swatch(color));textures.add(spineTexture);
   const spine=enrich(material({...surface,vertexColors:true,map:spineTexture}),{spine:true,held:copy});
   const names=['Held boards','Held paper','Held spine','Held endbands'],mats=[leather,paper,spine,cords];
@@ -296,6 +299,7 @@ export async function deskPress(scene,items,spines,spineReady){
     if(part===2)g.setAttribute('color',new THREE.Float32BufferAttribute(color,3));
     g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
     g.setIndex(indices);
+    stampLight(g,ranges,items);
     const mat=shelfLight(part===2?new THREE.MeshStandardMaterial({map,vertexColors:true,roughness:.64}):nativeCordMaterial());
     const mesh=new THREE.Mesh(g,mat);
     mesh.name=part===2?'Desk · native rolled spines':'Desk · native woven endbands';
