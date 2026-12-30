@@ -519,6 +519,22 @@ export function signatures(material,held=false){
             local62=support62*(.476*openWest62-.156*backWest62+.324*wing62)*(1.-.76*bindingHour);
           }
           pass61*=clamp(clamp(1.+.91*envelope62+.80*reach62*snowSky62,.29,1.79)+local62,.215,1.79);
+
+          // The window lights the outer strip. Near the landing it is the
+          // reflected light that an adjacent taller board screens most.
+          // Recompute from the current neighbours after any pickup.
+          if(west61){
+            float front68=1.-smoothstep(.067,.201,inset61);
+            float side68=smoothstep(.052,.82,dot(vec2(.225,1.),wall61));
+            float open68=smoothstep(.05,.134,room61);
+            float return68=.159-.975*side68-.11*open68+.22*(front68-.5);
+            float skylight68=1.134*front68-.761+.461*(open68-.5)+.121*(wall61.x-.3);
+            float landing68=(.32-.637*smoothstep(.69,2.82,-at61.z))*(1.-smoothstep(2.82,4.78,-at61.z));
+            float top68=.085-.347*front68+.157*(wall61.x-.23)+landing68;
+            float slice68=mix(return68,skylight68,smoothstep(4.8,5.8,-at61.z));
+            float value68=mix(slice68,top68,loft62);
+            pass61*=exp2(clamp(value68,-1.08,.59)*1.*(1.-.78*bindingHour));
+          }
           diffuseColor.rgb*=mix(vec3(1.),vec3(1.016,1.,.977)*pass61,head61);
         }else{
           // Seven horizontal desk books. Their heads face away from the

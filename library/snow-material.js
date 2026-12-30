@@ -387,7 +387,9 @@ const surface=/* glsl */`
         // depth, so no sampled holes or surfaces are added or removed.
         float gradientNeedle53=fwidth(mask);
         float extent53=max(span.z,max(span.x,span.y));
-        float gateNeedle53=smoothstep(.024,.16,gradientNeedle53)*(1.-smoothstep(.028,.11,extent53));
+        // Keep the mask integral on mid-sized sprays. Taper it from
+        // sixteen to four pixels across the narrowest projected side.
+        float gateNeedle53=smoothstep(.024,.16,gradientNeedle53)*(1.-smoothstep(.0625,.25,extent53));
         #ifdef TRANSPLANT
           if(vRole<1.5||vRole>4.5)gateNeedle53=0.;
         #endif
@@ -412,7 +414,8 @@ const surface=/* glsl */`
         if(winterLens53>.5&&gateNeedle53>0.){
          float lo53=mid-mix(.216,.089,aa);
          float hi53=mid+mix(.222,.119,aa);
-         float slope53=gradientNeedle53/(hi53-lo53);
+         // Match the variance of a pixel with the four walking offsets.
+         float slope53=1.147*gradientNeedle53/(hi53-lo53);
          float u53=(mask-lo53)/(hi53-lo53);
          // The primitive of smoothstep is x^3(1-x/2) inside its
          // unit interval, then linear with slope one beyond it.
@@ -420,7 +423,10 @@ const surface=/* glsl */`
          vec2 p53=clamp(q53,0.,1.);
          vec2 i53=p53*p53*p53*(1.-.5*p53)+max(q53-1.,vec2(0.));
          float integrated53=clamp((i53.y-i53.x)/slope53,0.,1.)*fill.x*fill.y*fill.z;
-         integrated53*=1.+.59*(1.-integrated53);
+         // Recover the mean overlap lost when integrating the needle
+         // edges. The uncovered holes and opaque centres stay fixed.
+         float overlap69=.59+.055*smoothstep(.024,.078,extent53);
+         integrated53*=1.+overlap69*(1.-integrated53);
          integrated53*=1.-.31*smoothstep(.010,.055,invArea);
          alpha=mix(alpha,integrated53,gateNeedle53);
         }

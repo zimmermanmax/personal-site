@@ -122,7 +122,23 @@ vec3 plate66(vec4 front66,vec2 coord66,vec4 bounds66,vec4 tile66,vec3 unit66,vec
  float south66=smoothstep(-.54,-.33,hit66.z)*smoothstep(.28,.67,hit66.y);
  float case66=max(west66,south66)*(1.-smoothstep(.39,.77,mu66));
  vec3 tint66=mix(vec3(1.),vec3(.84,.79,.61),case66);
+ // The last two west bays are set back behind their end stile.
+ // Treat the occupied return at the mirror's first hit separately
+ // from the clear opening. Feather over the width of the trim.
+ float shade70=0.;
+ if(north66&&mu66<.419&&west66>0.&&hit66.z< -6.78){
+  float opening70=1.-smoothstep(.518,.65,abs(hit66.z+7.44));
+  float up70=smoothstep(.60,.96,hit66.y)*(1.-smoothstep(5.48,5.79,hit66.y));
+  float skim70=1.-smoothstep(.248,.419,mu66);
+  shade70=west66*opening70*up70*skim70*(1.-dusk);
+ }
  vec3 sum66=mix(front66.rgb,second66.rgb*tint66,rear66*overlap66);
+ // Reduce the broad fill on the dark west cabinet. Keep the
+ // occupied returns at their Fresnel ratio and preserve the narrow
+ // highlights. The falloff is in scene-linear light, before exposure.
+ float panel70=max(sum66.r,max(sum66.g,sum66.b));
+ float fill70=.082/(.082+max(0.,panel70));
+ sum66*=vec3(1.)-shade70*overlap66*fill70*vec3(.58,.63,.68);
  // Linen has a gentler shoulder at oblique viewing angles. Keep the
  // moving direction, hem and projected location of the reflected lamps.
  bool writing66=hit66.x>4.;

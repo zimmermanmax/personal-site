@@ -1123,8 +1123,44 @@ void main(){
   // from the solid wood shader. Light, polish and exposure still respond
   // to the full scene and the grain stays attached as the eye moves.
   if(k==2&&vUV.x< -9.5){
+   bool stock68=vUV.x< -12.;
    vec2 slice61=vUV+vec2(11.,0.);
-   float print61=textureGrad(original,slice61,sx60,sy60).r;
+   vec2 ds68=sx60,dt68=sy60;
+   float across68=0.;
+   if(stock68){
+    float cut68=vUV.x< -22.?3.:vUV.x< -18.?2.:1.;
+    float address68=vUV.x+12.+4.*cut68;
+    slice61=vec2(.25*cut68+(fract(address68)-.5)*(24./2048.),
+                 vUV.y+floor(address68)*(cut68==1.?212.:320.)/640.);
+    ds68.x*=24./2048.;dt68.x*=24./2048.;
+    vec2 pitch68=vec2(2048.,640.);
+    across68=max(length(ds68*pitch68),length(dt68*pitch68));
+    // Beyond this width the narrowest groove can no longer be resolved.
+    float cover68=min(1.,1.25/max(.001,across68));
+    ds68*=cover68;dt68*=cover68;
+   }
+   float print61=textureGrad(original,slice61,ds68,dt68).r;
+   if(stock68){
+    bool post68=axis<1.5;
+    float dye68=(print61-128./255.)*(255./415.);
+    float side68=smoothstep(.355,.367,p.x);
+    float span68=1.-smoothstep(1.1,3.7,across68);
+    float strength68=.95*span68*side68;
+    float crown68=post68?smoothstep(.3907,.395,p.x):smoothstep(.3742,.378,p.x);
+    // Raised grain lightens the pale fibres and breaks up the return
+    // from the clear oil. Keep existing sculpted normals and light probes.
+    // Individual plank means are already represented by the
+    // pigment on the mesh. Subtract their measured averages.
+    float board68=floor(vUV.y*5.);
+    float mean68=board68<.5?.0174:board68<1.5?-.0171:board68<2.5?.0442:board68<3.5?-.010:.0348;
+    dye68-=post68?.006:.78*mean68;
+    vec3 tone68=1.+dye68*vec3(2.18,2.35,1.97)+max(0.,dye68)*vec3(1.61,1.95,1.25);
+    float density68=post68?.725:.747;
+    vec3 match68=vMatter*vec3(1.,1.027,.98)*max(vec3(.395),tone68);
+    col=mix(col,match68*density68,strength68);
+    r=mix(r,clamp(.413-.247*dye68-.027*crown68,.28,.51),strength68);
+    nudge*=1.-.478*strength68;
+   }else{
    float spread61=max(length(sx60*vec2(4.,2.)),length(sy60*vec2(4.,2.)));
    float coverage61=1.-smoothstep(.10,.26,spread61);
    float dye61=(print61-128./255.)*(255./415.)*coverage61;
@@ -1144,6 +1180,7 @@ void main(){
    col=mix(col,t61*match61,strength61);
    r=mix(r,clamp(vStyle.r+.012-dye61*.264-.041*bead61,.275,.53),strength61);
    nudge*=1.-.49*strength61;
+   }
   }
   // Upper raised panels use the actual figured plank at each mitre.
   // The staggered widths follow the opening and the two end stiles.
@@ -1729,7 +1766,7 @@ void main(){
   light+=vec3(.235,.105,.037)*keyLight.a*exp(-1.75*dot(fire,fire))*(.15+.85*hearthMask);
  if(k==2&&p.x<.51&&p.y>1.8&&p.y<2.2&&abs(p.z+1.445)<.174){
   float pits=marble(xy*327.);
-  col*=vec3(1.,.95,.9)*(.73+.46*pits);
+  col*=vec3(1.,.95,.9)*(.895+.13*pits);
  }
  if(k>=32){
   // Block the gallery fill below the shelf return. Carry a softer key
@@ -1795,10 +1832,10 @@ void main(){
  // Preserve local contact shadows where the upper gallery lamps
  // meet the carved return, the frame and the lip of the case.
  if(p.y>3.51&&p.z>-.65&&p.z<0.){
-  if(abs(p.x-2.86)<1.09&&p.y<5.356){
+  if(abs(p.x-2.86)<1.09&&p.y<5.426){
    vec3 arm=vec3(2.86,5.30172,-.44)-p;
    float artWash=stripIrradiance(arm,N,vec2(.90838,-.41815),.375);
-   float shield=1.-smoothstep(.833,1.064,abs(p.x-2.86));
+   float shield=(1.-smoothstep(.833,1.064,abs(p.x-2.86)))*(1.-smoothstep(5.334,5.424,p.y));
    light+=vec3(1.,.791,.58)*artWash*shield*mix(.648,.432,dusk);
   }
   if(abs(p.x-4.925)<.643&&p.y>5.418&&p.y<5.843){
@@ -2495,6 +2532,41 @@ void main(){
   diffuse*=broad59;
   specL*=shine59;
  }
+ // The visible roundover is 4.5 mm high. On each flank the
+ // adjacent reed hides the grazing part of the sky. Resolve the
+ // sheen along the crest and the reflected lamp under each bead.
+ if(k==2&&vUV.x< -12.){
+  bool upright68=axis<1.5;
+  float span68=max(length(sx60*vec2(24.,640.)),length(sy60*vec2(24.,640.)));
+  float near68=1.-smoothstep(1.18,4.25,span68);
+  vec3 ray68=reflect(-V,normalize(mix(receivingNormal,N,.38)));
+  if(upright68){
+   float mask68=near68*smoothstep(.3891,.3905,p.x);
+   float seat68=1.-smoothstep(.39064,.39255,p.x);
+   float arch68=smoothstep(.3918,.3948,p.x);
+   float north68=smoothstep(-.18,.39,-receivingNormal.z);
+   float pocket68=smoothstep(.019,.485,receivingNormal.z);
+   float clear68=smoothstep(.39,.91,-ray68.z)*north68;
+   float dark68=seat68*(1.-.887*clear68);
+   float flank68=pocket68*(1.-.53*arch68);
+   float broad68=.116*arch68+.064*north68-.263*dark68-.195*flank68;
+   float varnish68=.245*clear68+.123*arch68-.351*dark68-.332*flank68;
+   diffuse*=1.+mask68*broad68;
+   specL*=1.+mask68*varnish68;
+  }else{
+   float bead68=p.y-1.-.39*floor((p.y-.805)/.39);
+   float mask68=near68*smoothstep(.359,.371,p.x);
+   float under68=lineAt(bead68,-.0157,-.0097,.0021);
+   float return68=lineAt(bead68,-.0094,-.0063,.0019);
+   float lip68=lineAt(bead68,.0095,.0122,.00176);
+   float top68=smoothstep(.721,.975,receivingNormal.y);
+   // The rounded underside opens onto the warm room. The top
+   // reflects the lower, darker face of the next board.
+   float edge68=smoothstep(.143,.722,-ray68.y);
+   diffuse*=1.+mask68*(.276*under68-.111*return68+.10*lip68-.117*top68);
+   specL*=1.+mask68*((.161+.229*edge68)*under68-.201*return68+.201*lip68-.175*top68);
+  }
+ }
  // The seven book transforms follow removal and settling. The face of
  // the lacquer sees the reflected path. Its pigment sees a different
  // set of paths to the windows, two lamps and the room.
@@ -2759,6 +2831,82 @@ void main(){
   diffuse*=1.-rake67*rim67*(.07*blocked67+.095*open67);
  }
  vec3 rgb=diffuse*(1.-metal*.69)+specL*spec*ao*(1.08-.66*r)*brassFactor;
+ // Continue the reflection over the 14 mm roll. The coating on
+ // the end grain sees the tall reflected window wash. The long grain
+ // alongside the chair sees the warmer seat, then its shadow.
+ if(board55&&p.y>.709&&max(p.x-2.65,p.z+6.95)>.433){
+  vec3 n69=receivingNormal;
+  vec3 ray69=reflect(-V,n69);
+  vec3 wash69=normalize(vec3(3.5,3.48,-7.81)-p);
+  float sky69=smoothstep(.578,.968,dot(ray69,wash69));
+  float y69=n69.y;
+  float bank69=smoothstep(.737,.944,y69)*(.38+.62*sky69);
+  float wrap69=1.-smoothstep(.13,.51,y69);
+  float waist69=smoothstep(.605,.743,y69)*(1.-smoothstep(.777,.892,y69));
+  float fall69=1.-smoothstep(.54,.718,y69);
+  // Transfer part of the existing broad specular lobe back to the
+  // crown. Taper it through the warmer return from the floor.
+  vec3 end69=vec3(-.003,.005,.0105)*bank69-vec3(.009,.009,.011)*waist69;
+  end69+=fall69*(vec3(.011,.008,.005)+vec3(.012,.004,.001)*wrap69);
+  float crown69=smoothstep(.70,.906,y69);
+  float under69=1.-smoothstep(.13,.482,y69);
+  vec3 flank69=mix(vec3(.015,.007,.003),vec3(.028,.014,.007),crown69);
+  flank69-=under69*(vec3(.019,.009,.004)+rgb*vec3(.327,.450,.493));
+  // At the corner the same quarter-round joins the two cuts.
+  vec2 cuts69=smoothstep(vec2(.433),vec2(.438),p.xz-vec2(2.65,-6.95));
+  float roll69=max(cuts69.x,cuts69.y)*smoothstep(.709,.737,p.y);
+  float clear69=smoothstep(.095,.545,V.y)*(1.-dusk);
+  vec3 shift69=mix(flank69*cuts69.y,end69,cuts69.x);
+  rgb+=roll69*clear69*max(-.53*rgb,shift69);
+ }
+ // The clock occupies only part of the hemisphere visible in the
+ // rubbed squares. Project the reflected ray into its front plane,
+ // with a penumbra set by the distance and the actual finish.
+ if(grid55&&p.x<2.60&&receivingNormal.y>.95){
+  float gap69=p.x-2.3127;
+  float path69=gap69/max(.06,-rayToCourt.x);
+  vec2 hit69=vec2(p.z+6.95,p.y)+rayToCourt.zy*path69;
+  vec2 edge69=vec2(.1115-abs(hit69.x),.8664-hit69.y);
+  float spread69=.028+gap69*r;
+  vec2 clip69=smoothstep(vec2(-spread69),vec2(spread69),edge69);
+  float case69=clip69.x*clip69.y*smoothstep(.07,.55,-rayToCourt.x);
+  float base69=(1.-smoothstep(.04,.236,gap69))*(1.-smoothstep(.116,.25,square55.y));
+  float cover69=1.-smoothstep(.209,.286,gap69);
+  rgb*=1.-(.121*case69+.117*base69)*smoothstep(.12,.62,V.y)*cover69*(1.-dusk);
+ }else if(set55){
+  // Light bounced off the veneer reaches under each carved foot.
+  // Keep the receiver on the piece, including its own occlusion.
+  float fold69=1.-smoothstep(.511,.793,vAccess.r);
+  float skirt69=1.-smoothstep(-.172,.243,receivingNormal.y);
+  float neck69=1.-smoothstep(.021,.386,abs(receivingNormal.y));
+  if(vMatter.r>.275)rgb*=1.+(.41*fold69-.093*neck69-.042)*(1.-dusk);
+  else rgb+=vec3(.0083,.0064,.0042)*(.99*skirt69+fold69)*(1.-dusk);
+ }
+ // The rolled wrist, covered tacks and padded front each receive
+ // a different fraction of reflected light from the north panes.
+ if(k==4&&vUV.x<-.5&&abs(p.x-2.65)<.336&&abs(abs(p.z+6.95)-.735)<.259&&p.y>.348&&p.y<1.025){
+  int hide69=int(vStyle.r*255.+.5);
+  float rake69=1.-smoothstep(.029,.59,dot(V,receivingNormal));
+  float open69=smoothstep(.51,.89,vAccess.r);
+  float gain69=0.;
+  float film69=smoothstep(.24,.61,-V.z);
+  if(hide69==111){
+   float sky69=smoothstep(.19,.74,receivingNormal.y);
+   float north69=smoothstep(.02,.52,-receivingNormal.z);
+   float room69=smoothstep(.0,.58,receivingNormal.z);
+   gain69=north69*(.029*sky69-.123*film69)-.097*room69*rake69;
+  }else if(hide69==108&&abs(p.x-2.65)<.245&&p.y<1.){
+   // Resolve the 18 mm tacks only while their profile spans several pixels.
+   float pitch69=min(dot(dx56,dx56),dot(dy56,dy56));
+   float cap69=1.-smoothstep(.00000676,.00003364,pitch69);
+   gain69=(.023-.182*rake69-.064*open69-.082*max(.0,-receivingNormal.y))*cap69;
+  }else if(hide69==102&&axis>1.5){
+   float shoulder69=smoothstep(.71,.95,receivingNormal.y);
+   gain69=.067*(1.-open69)-.103*rake69+(.009-.022*shoulder69)*open69;
+   gain69-=.079*film69+.026*max(.0,-receivingNormal.y);
+  }
+  rgb*=1.+gain69*(1.-dusk);
+ }
  // Each hood opens downward and sits close to the much darker walnut.
  // Intersect the cone from the varnish with its actual diffuser. Integrate
  // along the reed to preserve the soft ends at a glancing angle.
@@ -3531,6 +3679,27 @@ void main(){
     rgb*=1.-(.36+.10*arc60)*base60;
     rgb+=vec3(.016,.005,.0015)*reach60*fall60*smoothstep(.213,.270,p.x);
    }
+   // Around the two display recesses, the long opal strip has
+   // a softer edge than the point term. The reflected path at the
+   // back is cut by the helmet. Lifting it clears the local sheen.
+   if(receivingNormal.x>.938&&abs(p.x-.066)<.00033&&!upper60){
+    vec3 travel68=reflect(-V,normalize(mix(receivingNormal,N,.28)));
+    vec3 stop68=cap60-p;
+    vec3 delta68=stop68-max(0.,dot(stop68,travel68))*travel68;
+    float blocked68=1.-smoothstep(.081,.151,length(delta68));
+    float pass68=1.-smoothstep(.039,.131,abs(d60.z));
+    float halo68=smoothstep(.033,.101,d60.y)*(1.-smoothstep(.168,.254,d60.y));
+    rgb+=vec3(.038,.0145,.0054)*pass68*halo68*(1.-.61*blocked68*seated60);
+   }else if(abs(receivingNormal.z)>.93&&abs(p.z+(upper60?1.626:.504))<.0004){
+    float span68=smoothstep(.036,.064,d60.y)*(1.-smoothstep(.078,.121,d60.y));
+    float near68=smoothstep(.14,.31,p.x);
+    vec3 travel68=reflect(-V,normalize(mix(receivingNormal,N,.24)));
+    float beam68=smoothstep(.765,.981,dot(travel68,normalize(d60)));
+    float rear68=1.-smoothstep(.191,.292,p.x);
+    float run68=smoothstep(.083,.157,d60.y)*(1.-smoothstep(.272,.344,d60.y));
+    rgb*=1.-(upper60?.162*span68*near68:.163*rear68*run68);
+    rgb+=vec3(.008,.004,.0013)*beam68;
+   }
   }else if(upper60&&contact60<.056&&abs(p.z+1.4448)<.127&&p.x<.292){
    if(k==6&&abs(vStyle.r-.36863)<.002){
     float bead60=.38+.62*smoothstep(.122,.738,max(receivingNormal.y,receivingNormal.x));
@@ -3753,6 +3922,159 @@ void main(){
    float lip62=max(flange62,smoothstep(.097,.108,abs(pad62.y)));
    rgb*=mix(vec3(1.45,1.49,1.57),vec3(1.23,1.31,1.41),dusk);
    rgb+=vec3(.014,.007,.002)*lip62*(1.-.68*dusk);
+  }
+ }
+ // The hood of the Nootka light is 750 mm long. Its reflection
+ // follows the eye across the top rail and the panel behind the frame.
+ if(p.y>3.35&&p.y<5.567&&abs(p.x-2.86)<1.203&&p.z<-.014&&p.z>-.498){
+  int lot68=int(vStyle.w*255.+.5);
+  vec3 reed68=vec3(2.86,5.30172,-.44)-p;
+  float lit68=mix(1.,.35,dusk);
+  float front68=smoothstep(.44,.98,-receivingNormal.z);
+  if(k==2&&lot68==46&&p.z<-.08&&p.y>5.196){
+   // Project the reflected lobe into the plane through the diffuser.
+   // Sum the angular width between its two ends. Its apparent height
+   // includes spread in the oil and the projected receiver footprint.
+   vec3 shine68=reflect(-V,normalize(mix(receivingNormal,N,.29)));
+   float c68=max(.105,-shine68.z);
+   float flight68=-reed68.z/c68;
+   vec2 miss68=reed68.xy-shine68.xy*flight68;
+   float wing68=(.131+.816*r*r)*flight68+.018;
+   float height68=.023+(.121+.853*r*r)*flight68;
+   vec2 ends68=.375+vec2(-miss68.x,miss68.x);
+   vec2 span68=ends68*inversesqrt(ends68*ends68+wing68*wing68);
+   float bank68=.5*(span68.x+span68.y);
+   float gap68=dot(reed68.yz,vec2(.90838,-.41815));
+   float leak68=smoothstep(.016,.094,gap68);
+   float core68=height68*height68/(height68*height68+miss68.y*miss68.y);
+   float film68=bank68*core68*core68*leak68*smoothstep(.12,.52,c68);
+   float apron68=stripIrradiance(reed68,receivingNormal,vec2(.90838,-.41815),.375);
+   // The high-angle tail is blocked by the brass. In the open part of
+   // the beam the diffuse and clear-coat components change independently.
+   float cover68=smoothstep(5.196,5.204,p.y)*smoothstep(.08,.108,-p.z)*front68;
+   vec3 oil68=vec3(1.,.796,.575)*film68*mix(.902,.274,dusk);
+   vec3 wash68=vec3(.024,.008,.003)*apron68*leak68*mix(1.,-.227,dusk);
+   rgb+=cover68*(oil68+wash68);
+  }else if(k==2&&lot68==223&&p.y>5.14&&abs(p.x-2.86)<1.131){
+   // Along the upper rail a sliver of oil faces the same bank.
+   float end68=1.-smoothstep(.31,.742,abs(reed68.x));
+   vec3 return68=reflect(-V,receivingNormal);
+   float near68=smoothstep(.69,.99,dot(return68,normalize(reed68)));
+   vec3 colour68=mix(vec3(.922,1.066,1.321),vec3(.844,.969,1.219),dusk);
+   rgb*=mix(vec3(1.),colour68,front68*end68);
+   rgb+=vec3(.080,.057,.04)*near68*end68*lit68;
+  }else if(k==6&&lot68==167&&abs(p.y-5.13773)<.0043){
+   // The 8 mm burnished fillet turns back into the bright side of the
+   // lamp. Limit the response to the actual raised strip.
+   vec3 l68=reflect(-V,receivingNormal);
+   float bell68=smoothstep(.4,.972,dot(l68,normalize(reed68)));
+   float reach68=1.-smoothstep(.277,.763,abs(reed68.x));
+   rgb+=vec3(.443,.263,.121)*reach68*(.67+.33*bell68)*lit68;
+  }else if(k==6&&lot68==139&&abs(reed68.x)<.3756&&abs(reed68.z)<.0431&&abs(reed68.y)<.043){
+   // The upper face sees the room. Only the rounded lower lip
+   // sees the emitting side of the 40 mm strip.
+   float lower68=smoothstep(.871,.998,-receivingNormal.y);
+   float trim68=smoothstep(.416,.988,-receivingNormal.y);
+   float crown68=max(0.,receivingNormal.y);
+   float rake68=1.-smoothstep(.13,.72,dot(receivingNormal,V));
+   vec3 cool68=mix(vec3(.334,.383,.446),vec3(.271,.352,.482),dusk);
+   rgb*=mix(cool68*(1.+.172*crown68),vec3(1.),lower68);
+   rgb+=vec3(.126,.060,.022)*trim68*(.85+.32*lower68+.10*rake68)*mix(1.,.49,dusk);
+  }
+  // Conservation paper sits 3 mm below the image, 47 mm back
+  // from the rail. Its light field includes occlusion by the print
+  // across the entire face. Open the narrow border to the sky again.
+  if(k==0&&lot68==164&&abs(vStyle.r-.941176)<.00195&&abs(p.z+.163)<.001){
+   float head68=5.14173-p.y;
+   float run68=max(.001,-reed68.z);
+   float step68=head68-.047*reed68.y/run68;
+   float pen68=.009+.60*min(.022,deskFootprint.y);
+   float source68=smoothstep(-pen68,pen68,step68);
+   float inset68=min(1.130-abs(reed68.x),min(head68,p.y-4.15827));
+   float edge68=smoothstep(.0,.022,inset68);
+   float recess68=1.-smoothstep(.056,.121,head68);
+   float direct68=1.-smoothstep(.231,.82,abs(reed68.x));
+   // Warm reflection from the chamfer remains below the hard shadow.
+   // The open part of the sheet reflects the cooler room.
+   vec3 room68=mix(vec3(.273,.296,.328),vec3(.046,.059,.083),dusk)*col;
+   float clear68=.88+.12*edge68;
+   vec3 neutral68=room68*clear68;
+   float shade68=.45+.40*edge68;
+   vec3 hidden68=room68*shade68+rgb*.117;
+   vec3 open68=rgb*(1.+.468*direct68)+neutral68;
+   vec3 sheet68=mix(rgb+neutral68,mix(hidden68,open68,source68),recess68);
+   rgb=mix(rgb,sheet68,front68);
+  }else if(k==19){
+   // Rebalance the unprinted stock between daylight and warm spill.
+   // Both components multiply the original pigment and retain the
+   // engraved linework. No image-space filtering is involved.
+   float wash68=stripIrradiance(reed68,receivingNormal,vec2(.90838,-.41815),.375);
+   float end68=1.-smoothstep(.507,.906,abs(reed68.x));
+   float load68=wash68/(.861+wash68)*end68;
+   vec3 sun68=vec3(.754,.876,.984)+vec3(.733,.700,.653)*load68;
+   float lip68=smoothstep(.27,.76,load68);
+   vec3 lamp68=vec3(.846,1.019,1.202)+vec3(.248,.192,.138)*load68
+                 -vec3(.073,.133,.206)*lip68;
+   rgb*=mix(sun68,lamp68,dusk);
+  }
+ }
+ // Companion 500 mm light over the white owl and the clock.
+ // The rolled metal screens its own front face. The underside and the
+ // vertical front of the moulding below it see very different angles.
+ if(p.x>4.25&&p.x<5.60&&p.y>4.965&&p.y<5.875&&p.z<-.05&&p.z>-.588){
+  int shelf68=int(vStyle.w*255.+.5);
+  float axisLight68=abs(p.x-4.925);
+  if(k==6&&shelf68==82&&axisLight68<.266&&abs(p.y-5.83)<.0181){
+   float round68=smoothstep(.868,.999,-receivingNormal.y);
+   float lip68=smoothstep(.564,.979,-receivingNormal.y);
+   float turn68=1.-smoothstep(.07,.86,dot(receivingNormal,V));
+   vec3 cover68=mix(vec3(.347,.397,.461),vec3(.30,.372,.453),dusk);
+   rgb*=mix(cover68,vec3(.96),round68);
+   rgb+=vec3(.268,.121,.035)*lip68*(.53+.47*round68+.14*turn68)*mix(1.,.344,dusk);
+  }else if(k==2&&shelf68==163&&abs(p.y-5.825)<.0255){
+   vec3 n68=normalize(mix(receivingNormal,N,.139));
+   vec3 r68=reflect(-V,n68);
+   float ray68=max(.13,-r68.z);
+   float h68=.54+p.z;
+   float dx68=p.x-4.925+r68.x*h68/ray68;
+   vec2 t68=.25+vec2(-dx68,dx68);
+   float cone68=.011+.56*r*r*h68+.43*min(.014,deskFootprint.x);
+   vec2 v68=t68*inversesqrt(t68*t68+cone68*cone68);
+   float spread68=.5*(v68.x+v68.y);
+   float open68=1.-smoothstep(.19,.38,axisLight68);
+   float under68=smoothstep(.0,.86,-receivingNormal.y);
+   float face68=smoothstep(.09,.89,-receivingNormal.z);
+   float reach68=max(0.,p.y-5.8035);
+   float beam68=1.-smoothstep(.001,.020,reach68);
+   float peak68=beam68*beam68*smoothstep(5.8001,5.805,p.y);
+   float gain68=(.337*open68+.663*spread68)*peak68*face68;
+   float shut68=smoothstep(5.817,5.828,p.y);
+   rgb*=1.-(.44+.251*open68)*shut68*face68;
+   rgb+=vec3(.984,.448,.21)*gain68*mix(1.,.229,dusk)*(1.-.73*under68);
+  }else if(k==2&&p.y>5.43&&p.y<5.80&&p.x>4.28&&p.x<5.571){
+   // The reed passes above the case opening and lights the returns
+   // below the moulding. The existing book shadows remain in place.
+   float reveal68=smoothstep(.015,.076,5.8-p.y);
+   float head68=smoothstep(5.43,5.46,p.y)*reveal68;
+   float face68=smoothstep(.38,.914,-receivingNormal.z);
+   float spread68=1.-smoothstep(.144,.72,axisLight68);
+   rgb*=1.+head68*(.122+.215*spread68)*(.68+.32*face68)*mix(1.,.36,dusk);
+  }else if(k==0&&abs(p.x-5.2)<.089&&abs(p.y-5.12)<.136&&abs(p.z+.236)<.077){
+   // The snowy ceramic sits behind the projecting shelf. Its pale
+   // feathers see the broad sky while the eye sockets stay recessed.
+   float body68=smoothstep(.36,.57,vMatter.r);
+   float feather68=smoothstep(.013,.30,vMatter.r);
+   float visible68=smoothstep(.0,.42,vAccess.r);
+   float horizon68=.732+.268*smoothstep(-.27,.91,-receivingNormal.z);
+   float room68=.85+.15*max(.0,dot(receivingNormal,normalize(north)));
+   vec3 cool68=mix(vec3(.131,.175,.208),vec3(.007,.014,.029),dusk);
+   vec3 glaze68=col*cool68*room68*horizon68*(1.29-.48*visible68);
+   float mark68=mix(.35,1.,feather68)*smoothstep(.011,.154,vMatter.r);
+   rgb+=glaze68*mark68*(.72+.58*body68);
+  }else if(k==6&&abs(p.x-4.59)<.109&&abs(p.y-5.098)<.114&&abs(p.z+.237)<.073){
+   // Cool return around the clock without lifting the dial or hands.
+   float curve68=smoothstep(-.02,.57,receivingNormal.y);
+   rgb*=mix(vec3(.785,.852,.949),vec3(1.02,1.04,1.09),curve68);
   }
  }
  if(k==11)rgb*=field64*deskLines(p,receivingNormal,deskFootprint);
@@ -4057,15 +4379,63 @@ function doors61(geo,record,stock){
    n++;break;
   }
  }
+ // Two posts and five moulded lips, cut from the same solid walnut
+ // as the lower joinery. Keep the uninterrupted coordinates through
+ // the coves. Split the long charts after evaluating their footprint.
+ if(record.id===1){
+  const f=geo.attributes.finish.array;
+  const west68=(a,b,u,span,along,length,start,rows,section,stock)=>{
+   if(f[4*a+3]!==stock||f[4*b-1]!==stock)return;
+   const post=section!==2,repeat=section===0?3:section===1?2:1;
+   for(let j=a;j<b;j++){
+    const y=-p[3*j+2],h=p[3*j+1];
+    const s=Math.max(.00001,Math.min(.99999,((post?y:h)-u)/span));
+    const t=Math.max(0,Math.min(1,((post?h:y)-along)/length));
+    uv.setXY(j,-16.-4*section+s*repeat,(start+4+(rows-8)*t)/640);
+   }
+  };
+  west68(120813,123716,1.626,.153,.662,2.228,0,212,0,88);
+  west68(115141,117212,.415,.089,.662,2.338,0,320,1,54);
+  const lips=[95621,96274,96927,97579,98231,98876];
+  for(let i=0;i<5;i++)west68(lips[i],lips[i+1],.9825+.39*i,.035,.5042,1.1216,128*i,128,2,140-28*i);
+ }
  return n>0;
 }
 async function grain61(){
- const raw=await packedBytes('grain61.bin');
- if(raw.length!==2048*640)throw Error('Cabinetmaker panel dimensions');
+ // The original 2048 x 640 R8 is first, then three narrow cuts.
+ // Build the lower door levels before putting new grain in the gaps.
+ const data68=await packedBytes('grain68.bin');
+ const size68=2048*640;
+ if(data68.length!==size68+84*640)throw Error('West walnut dimensions');
+ const raw=data68.slice(0,size68);
  const tex=new THREE.DataTexture(raw,2048,640,THREE.RedFormat);
+ let a68=raw,w68=2048,h68=640;
+ for(;;){
+  tex.mipmaps.push({data:a68,width:w68,height:h68});
+  if(w68===1&&h68===1)break;
+  const w=Math.max(1,w68>>1),h=Math.max(1,h68>>1),q=new Uint8Array(w*h);
+  for(let y=0;y<h;y++){
+   const pos=(y+.5)*h68/h-.5,j=Math.floor(pos),t=pos-j;
+   let a=j*w68,b=Math.min(j+1,h68-1)*w68;
+   for(let x=0;x<w;x++,a+=2,b+=2){
+    q[y*w+x]=Math.round(.5*((1-t)*(a68[a]+a68[a+1])+t*(a68[b]+a68[b+1])));
+   }
+  }
+  w68=w;h68=h;a68=q;
+ }
+ // Keep the three strips separate through the 4 mm filtering range.
+ // The wider levels keep the eight old panels and nothing else.
+ for(let level=0;level<3;level++){
+  const {width,height,data}=tex.mipmaps[level],step=1<<level,half=[14,6,2][level];
+  for(let cut=0;cut<3;cut++)for(let y=0;y<height;y++)for(let x=-half;x<half;x++){
+   let v=0,start=size68+28*cut+14+(84*y+x)*step;
+   for(let i=0;i<step;i++)for(let j=0;j<step;j++)v+=data68[start+i*84+j];
+   data[y*width+(cut+1)*(512>>level)+x]=Math.round(v/(step*step));
+  }
+ }
  tex.minFilter=THREE.LinearMipmapLinearFilter;
  tex.magFilter=THREE.LinearFilter;
- tex.generateMipmaps=true;
+ tex.generateMipmaps=false;
  tex.anisotropy=4;
  tex.name='West cabinets · cut surfaces';
  tex.needsUpdate=true;

@@ -1473,6 +1473,48 @@ void main(){
 // integrates the same set. No history from another camera can be shown.
 // The flame and flake shaders mark moving coverage in the alpha channel.
 const offsets=[[-.375,-.125],[.375,.125],[.125,-.375],[-.125,.375]];
+// The native four-exposure image has a much narrower aperture than
+// a reprojected view of the same branches. Repair the walking image
+// only on display. It never supplies sharpened pixels to later walks.
+const canopy68=`
+float pane68(vec2 uv,float z){
+ if(z<=1.5||worldEye.z<=-8.409||worldEye.z>=2.89)return 0.;
+ vec3 path=worldAxes*vec3((2.*uv-1.+shift)*lens,-1.)*z;
+ float beyond=-8.409-worldEye.z-path.z;
+ if(beyond<=.20)return 0.;
+ // The segment must actually cross the glazed opening.
+ vec2 atPane=worldEye.xy+path.xy*((-8.409-worldEye.z)/path.z);
+ float edge=min(min(atPane.x,9.-atPane.x),min(atPane.y-.74,6.32-atPane.y));
+ return smoothstep(.02,.24,edge)*smoothstep(.20,.93,beyond);
+}
+vec3 branch68(sampler2D plate,vec2 uv,vec3 original,vec3 displayed,float mask){
+ if(mask<=0.)return displayed;
+ // Integer spacing on the output lattice keeps a negative snow tag
+ // from being interpolated together with a positive surface depth.
+ vec2 step68=2./vec2(textureSize(plate,0));
+ vec4 a=textureLod(plate,uv+vec2(step68.x,0.),0.);
+ vec4 b=textureLod(plate,uv-vec2(step68.x,0.),0.);
+ vec4 d=textureLod(plate,uv+vec2(0.,step68.y),0.);
+ vec4 e=textureLod(plate,uv-vec2(0.,step68.y),0.);
+ if(min(min(a.a,b.a),min(d.a,e.a))<=1.5)return displayed;
+ const vec3 Y=vec3(.2126,.7152,.0722);
+ vec4 light=vec4(dot(a.rgb,Y),dot(b.rgb,Y),dot(d.rgb,Y),dot(e.rgb,Y));
+ float center=dot(original,Y);
+ // Across a resolved edge the first derivative identifies the normal.
+ // The second difference along that normal estimates aperture loss.
+ // Opposite equal neighbours contribute no evidence for an isolated
+ // glint or a one-pixel checkerboard. A constant or linear ramp is exact.
+ vec2 slope=light.xz-light.yw;
+ vec2 bend=center-.5*(light.xz+light.yw);
+ vec2 power=slope*slope;
+ float noise=.02*(.013+center)*(.013+center);
+ float detail=dot(power,bend)/(power.x+power.y+noise);
+ float gain=1.+clamp(.51*detail/max(.003,center),-.24,.24);
+ vec3 lo=min(original,min(min(a.rgb,b.rgb),min(d.rgb,e.rgb)));
+ vec3 hi=max(original,max(max(a.rgb,b.rgb),max(d.rgb,e.rgb)));
+ return mix(displayed,clamp(original*gain,lo,hi),mask);
+}
+`;
 const reconstruct=`
 varying vec2 at;
 uniform sampler2D a,b,c,d;
@@ -1483,6 +1525,7 @@ uniform vec2 planeOffset[4];
 uniform vec3 worldEye;
 uniform mat3 worldAxes;
 uniform float linger;
+${canopy68}
 vec3 radiance(vec4 p){
  vec3 q=p.rgb*p.rgb;
  return q/max(vec3(.017),1.-q);
@@ -1505,6 +1548,10 @@ void main(){
  // progressively. The fourth and all subsequent sets stand alone.
  if(linger>0.&&old>.996){
   vec4 prior=texture2D(walking,at-walkJitter);
+  // Carry the displayed branch estimate at this exact pose. Preserve
+  // the original treatment of the moving mask and all four full samples.
+  float glass68=stable>.999?pane68(at,prior.a):0.;
+  if(glass68>0.)prior.rgb=branch68(walking,at-walkJitter,prior.rgb,prior.rgb,glass68);
   // The final walking image and the four new samples share an eye.
   // A dark sample can be the shadowed side of a bright narrow edge.
   // Bound a large outlier without clipping the rest of that edge away.
@@ -1516,6 +1563,9 @@ void main(){
    // Spend the first exposure on continuity, then return to
    // the four independent samples. No carried pixels on the fourth.
    float hold=min(.87,linger*(.691+.104*(4.-count)));
+   // Give each remaining exposure a quarter of the walking estimate.
+   // This avoids spending most of its weight on the first two steps.
+   hold=mix(hold,min(.75,linger*(.25/.241)),glass68);
    vec3 carried=min(prior.rgb,c*2.5+.12);
    // The same radiance step has a very different visible effect
    // on black bark and snow. Interpolate near a photographic midpoint.
@@ -1552,9 +1602,14 @@ uniform sampler2D image;
 uniform vec2 px;
 uniform float crisp;
 uniform vec2 jitterUV;
+uniform vec2 lens,shift;
+uniform vec3 worldEye;
+uniform mat3 worldAxes;
+${canopy68}
 void main(){
  vec2 uv=at-jitterUV;
- vec3 c=texture2D(image,uv).rgb;
+ vec4 source68=texture2D(image,uv);
+ vec3 c=source68.rgb;
  if(crisp>0.){
   vec3 a=texture2D(image,uv+vec2(px.x,0.)).rgb;
   vec3 b=texture2D(image,uv-vec2(px.x,0.)).rgb;
@@ -1563,10 +1618,70 @@ void main(){
   vec3 lo=min(c,min(min(a,b),min(d,e))),hi=max(c,max(max(a,b),max(d,e)));
   c=clamp(c+crisp*(c-.25*(a+b+d+e)),lo,hi);
  }
+ c=branch68(image,uv,source68.rgb,c,pane68(uv,source68.a));
  gl_FragColor=vec4(c,1.);
  #include <tonemapping_fragment>
  #include <colorspace_fragment>
 }`;
+// A tab switch can leave the same view and a short delay. Never
+// mistake that pause for a late image in an uninterrupted camera turn.
+let interruption68=0;
+if(typeof window!=='undefined'&&window.addEventListener){
+ const interrupt=()=>{interruption68++;};
+ for(const type of ['blur','focus','resize','pagehide','pageshow'])
+  window.addEventListener(type,interrupt);
+ for(const type of ['visibilitychange','webglcontextlost','webglcontextrestored'])
+  document.addEventListener(type,interrupt,true);
+}
+
+// With the same eye, all depths on a ray have one previous screen
+// coordinate. Check the two most recent displacements of that ray at
+// the centre and all four corners, in full output pixels. These are
+// the unjittered camera matrices, independent of the current phase.
+function smallPan68(camera,last,older,w,h){
+ const p=camera.projectionMatrix.elements;
+ const a=new THREE.Matrix4().multiplyMatrices(last,camera.matrixWorld).elements;
+ const b=new THREE.Matrix4().multiplyMatrices(older,camera.matrixWorld).elements;
+ for(let i=0;i<5;i++){
+  const u=i===4?0:i&1?1:-1,v=i===4?0:i&2?1:-1;
+  const x=(u+p[8])/p[0],y=(v+p[9])/p[5];
+  const z=a[3]*x+a[7]*y-a[11],t=b[3]*x+b[7]*y-b[11];
+  if(!(z>.9&&t>.9))return false;
+  const ax=(a[0]*x+a[4]*y-a[8])/z,ay=(a[1]*x+a[5]*y-a[9])/z;
+  const bx=(b[0]*x+b[4]*y-b[8])/t,by=(b[1]*x+b[5]*y-b[9])/t;
+  const dx=(ax-u)*.5*w,dy=(ay-v)*.5*h;
+  const ex=(bx-ax)*.5*w,ey=(by-ay)*.5*h;
+  const d=dx*dx+dy*dy,e=ex*ex+ey*ey;
+  if(!(d>=.04&&e>=.04&&d<=144&&e<=144&&d<=9*e&&e<=9*d
+    &&dx*ex+dy*ey>.7*Math.sqrt(d*e)))return false;
+ }
+ return true;
+}
+function trackPan68(renderer,stop){
+ const last=new THREE.Matrix4(),older=new THREE.Matrix4(),lens=new THREE.Matrix4();
+ const eye=new THREE.Vector3(),size=new THREE.Vector2();
+ let subject,viewpoint,epoch,level,resolution,steps=0;
+ return (scene,camera,view,dt,live,quality,scale)=>{
+  const m=camera.matrixWorld.elements,p=camera.projectionMatrix.elements;
+  let continuous=live&&camera.isPerspectiveCamera&&scene===subject&&camera===viewpoint
+    &&quality===level&&scale===resolution&&epoch===interruption68&&!last.equals(view)
+    &&eye.x===m[12]&&eye.y===m[13]&&eye.z===m[14];
+  // Only the lens shift can vary. A zoom or clip-plane edit is a cut.
+  if(continuous)for(let i=0;i<16;i++){
+   if(i!==8&&i!==9&&Math.abs(p[i]-lens.elements[i])>1e-12){continuous=false;break;}
+  }
+  let keep=false;
+  if(continuous&&steps>=2&&dt>200&&dt<=275&&(typeof document==='undefined'||!document.hidden)){
+   renderer.getDrawingBufferSize(size);
+   keep=size.x===stop.width&&size.y===stop.height&&smallPan68(camera,last,older,size.x,size.y);
+  }
+  steps=continuous&&dt>0&&dt<165?Math.min(2,steps+1):0;
+  subject=scene;viewpoint=camera;epoch=interruption68;level=quality;resolution=scale;
+  eye.setFromMatrixPosition(camera.matrixWorld);lens.copy(camera.projectionMatrix);
+  older.copy(last);last.copy(view);
+  return keep;
+ };
+}
 export function createOptics(renderer){
  const direct={hdr:false,moving:false,count:0,scale:1,quality:0,
    render(scene,camera){renderer.render(scene,camera);}};
@@ -1587,6 +1702,7 @@ export function createOptics(renderer){
  let walkScale=lean?.86:.815;
  const stop={image:null,shift:new THREE.Vector2(),weight:0,
   live:false,next:0,jitter:new THREE.Vector2(),clip:new THREE.Matrix4()};
+ const pan68=motion&&trackPan68(renderer,stop);
  let following=false,walkPace=20,recent=0;
  let travelling,slow=false,first=0,previous,pace=18,settle=0;
  let held,ladder,samples=0,tier=2,weight=1,quality=0,scale=1,lastDusk=0;
@@ -1597,6 +1713,7 @@ export function createOptics(renderer){
   const now=performance.now(),dt=now-previous;
   const light=Math.abs(dusk-lastDusk);
   const reset=previous==null||dt>200||active||held!==selected||ladder!==rungs||light>.24;
+  const live68=stop.live&&stop.weight===1&&!active&&selected==null&&held===selected&&ladder===rungs&&light===0;
   previous=now;lastDusk=dusk;held=selected;ladder=rungs;
   view.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
   const samePose53=!reset&&last.equals(view);
@@ -1627,6 +1744,9 @@ export function createOptics(renderer){
   weight=reset?0:Math.max(0,1.-light*12);
   scale=next;
   quality=low?0:lean?1:moving?Math.max(1,tier-1):tier;
+  // Keep the existing reset for settling and frame pacing. Recover only
+  // the previous motion texture, with the usual per-pixel rejection.
+  if(pan68&&pan68(scene,camera,view,dt,live68&&moving,quality,scale))weight=1;
   const draw=scale===1?(sharp??=pipeline(renderer,1,!lean,!low,motion,stop)):(travelling??=pipeline(renderer,walkScale,false,!low,motion,stop));
   samples=draw(scene,camera,!moving&&!lean,restart||samples===0,quality,weight,samePose53,dusk);
  }};
@@ -1664,7 +1784,8 @@ function pipeline(renderer,scale,refine,traceable,motion,stop){
  const record=refine&&pass('#define TRACING\n#define STORED\n'+develop,expose);
  const previousClip=stop.clip,reproject=new THREE.Matrix4(),history=new THREE.Vector3();
  const follow=motion&&pass('#define TRACING\n#define MOVING\n'+develop,{...expose,previousMap:null,crystal61:new THREE.Vector3(),reproject,history,exposureShift:pair(),previousJitter:pair()});
- const show=motion&&pass(present,{image:null,px,jitterUV:pair(),crisp:scale<1?.105:0},true);
+ const show=motion&&pass(present,{image:null,px,jitterUV:pair(),crisp:scale<1?.105:0,
+  lens,shift,worldEye:surface.eye,worldAxes:surface.axes},true);
  const plates=refine?offsets.map(()=>buffer({type:THREE.UnsignedByteType,minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter})):[];
  const mix=refine&&pass(reconstruct,{a:null,b:null,c:null,d:null,count:4,walking:null,walkJitter:stop.shift,linger:0,
   px,lens,shift,worldEye:surface.eye,worldAxes:surface.axes,planeOffset:offsets.map(()=>pair())},true);
