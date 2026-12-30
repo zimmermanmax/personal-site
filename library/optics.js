@@ -308,6 +308,185 @@ const vec4 boardEnds[30]=vec4[30](
  vec4(-7.25272,-4.77831,-2.11768,100.0),
  vec4(-7.53077,-4.92058,-3.40101,-1.80157)
 );
+#ifndef STORED
+// Full-height oak and plaster returns. At a right angle both planes
+// can have the same depth at the contact but very different radiance.
+// Integrate the two visible faces over the actual sensor footprint.
+vec3 ray46(vec2 uv){return worldAxes*vec3((2.*uv-1.+shift)*lens,-1.);}
+bool face46(vec2 cell,vec2 joint,vec2 inward,bool xFace){
+ vec2 uv=cell*px;
+ if(any(lessThan(uv,vec2(0.)))||any(greaterThan(uv,vec2(1.))))return false;
+ float z=distanceAt(uv);
+ vec3 hit=worldEye+ray46(uv)*z;
+ vec2 gap=(hit.xz-joint)*inward;
+ float limit=.000065+.000005*z*z;
+
+ // Exclude the lower rail, gallery rim and crown where a second
+ // wood cap can share the wall plane. The open spans end below them.
+ bool openPost=(hit.y>.170&&hit.y<2.999)||(hit.y>3.270&&hit.y<6.089);
+ return openPost&&max(gap.x,gap.y)<.041&&min(gap.x,gap.y)>=-limit
+     &&abs(xFace?gap.x:gap.y)<limit;
+}
+vec3 joinLight46(vec4 frame,float z){
+ vec2 point=worldEye.xz+ray46(centre(at)).xz*z;
+ vec2 north=point-vec2(0.,-8.4),east=point-vec2(8.97,.027);
+ if(min(dot(north,north),dot(east,east))>.011||frame.a<.995)return frame.rgb;
+ // The four contacts are the measured intersections of the wall
+ // planes and both returns of each corner post, in metres.
+ vec2 joint,inward;
+ if(dot(north,north)<dot(east,east)){
+  if(point.y< -8.4){joint=vec2(0.,-8.454879);inward=vec2(1.,-1.);}
+  else{joint=vec2(0.,-8.344835);inward=vec2(1.);}
+ }else{
+  if(point.x>8.972&&point.y>.027){joint=vec2(8.999771,.055151);inward=vec2(1.);}
+  else{joint=vec2(8.944839,-.000278);inward=vec2(-1.);}
+ }
+ vec2 direction=joint-worldEye.xz;
+ if(any(greaterThanEqual(direction*inward,vec2(0.))))return frame.rgb;
+ vec2 normal=vec2(direction.y,-direction.x)*(inward.x*inward.y);
+ // The signed line function is affine in both image coordinates.
+ // Its positive side sees the x-normal face first.
+ float d=dot(normal,ray46(at).xz);
+ vec2 slope=2.*px*lens*vec2(dot(normal,worldAxes[0].xz),dot(normal,worldAxes[1].xz));
+ vec2 width=abs(slope);
+ float major=max(width.x,width.y),minor=min(width.x,width.y);
+ if(major<1.e-9||abs(d)>=major+minor)return frame.rgb;
+ // Exact integral of a half-plane over a rectangular pixel. The
+ // area is linear in the middle and quadratic at either corner.
+ float b=minor/major,s=d/major;
+ float tail=max(0.,.5*(1.+b)-abs(s));
+ float area=abs(s)<=.5*(1.-b)?.5+s:.5+sign(s)*(.5-.5*tail*tail/max(b,1.e-7));
+ vec2 pos=at/px,part=fract(pos-.5),lo=pos-part;
+ float base=d-dot(part,slope);
+ vec4 sides=step(vec4(0.),base+vec4(0.,slope.x,slope.y,slope.x+slope.y));
+ float weight=mix(mix(sides.x,sides.y,part.x),mix(sides.z,sides.w,part.x),part.y);
+ float change=area-weight;
+ if(abs(change)<.0001)return frame.rgb;
+ // All four rays must still land on the intended planes. A lamp,
+ // close book or real opening in front retains its original samples.
+ if(!face46(lo,joint,inward,sides.x>.5)
+  ||!face46(lo+vec2(1.,0.),joint,inward,sides.y>.5)
+  ||!face46(lo+vec2(0.,1.),joint,inward,sides.z>.5)
+  ||!face46(lo+vec2(1.),joint,inward,sides.w>.5))return frame.rgb;
+ // Replace just the excess coverage with light from the opposing
+ // face in this same exposure. Choose the closest supporting texel.
+ bool xFace=change>0.;
+ vec2 cell=floor(pos)+.5;
+ float wanted=xFace?1.:-1.;
+ float residual=wanted*(d+dot(cell-pos,slope));
+ if(residual<=0.){
+  vec2 axis=width.x>=width.y?vec2(sign(slope.x),0.):vec2(0.,sign(slope.y));
+  cell+=wanted*axis*(floor(-residual/major)+1.);
+ }
+ if(!face46(cell,joint,inward,xFace))return frame.rgb;
+ vec4 support=textureLod(lightMap,cell*px,0.);
+ if(support.a<.995)return frame.rgb;
+ float replace=abs(change)/(xFace?1.-weight:weight);
+ return mix(frame.rgb,support.rgb,clamp(replace,0.,1.));
+}
+#endif
+#ifdef MOVING
+// The south casements have 4 and 5 mm bevels. Their silhouette is
+// the angular support of the measured section, not its bounding box.
+vec3 paneRay46(vec2 uv){return worldAxes*vec3((2.*uv-1.+shift)*lens,-1.);}
+bool paneFace46(vec2 cell,vec2 anchor,vec2 member,bool upright){
+ vec2 uv=cell*px;
+ if(any(lessThan(uv,vec2(0.)))||any(greaterThan(uv,vec2(1.))))return false;
+ vec3 ray=paneRay46(uv);
+ float depth=distanceAt(uv);
+ vec3 hit=worldEye+depth*ray;
+ bool jamb=abs(member.x-7.225)>.75;
+ float tolerance=.000145+.000005*depth*depth;
+ // Require the unobstructed vertical span. Keep rails and sill caps.
+ float halfHeight=jamb?1.143:1.059;
+ vec2 along=anchor-worldEye.xz;
+ float section=dot(along,ray.xz)/max(.000001,dot(ray.xz,ray.xz));
+ if(abs(worldEye.y+section*ray.y-4.7)>halfHeight)return false;
+ if(upright){
+  vec2 q=abs(hit.xz-member)-(jamb?vec2(.037507,.181502):vec2(.031996,.171518));
+  float shell=max(q.x,q.y)+.414213562*max(0.,min(q.x,q.y))-(jamb?.005:.004);
+  return abs(shell)<tolerance&&abs(hit.y-4.7)<halfHeight;
+ }
+ // The end jamb can overlap the plaster. Through a pane the other
+ // sample has to be beyond the back of the frame, in the courtyard.
+ bool reveal=jamb&&abs(hit.z+.000278)<tolerance&&(hit.x<5.84986||hit.x>8.60013)
+             &&abs(hit.y-4.7)<1.15;
+ return reveal||hit.z>.365;
+}
+vec3 casement46(vec4 frame,float z){
+ if(frame.a<.995||worldEye.z>=-.018)return frame.rgb;
+ vec3 ray=paneRay46(at);
+ if(ray.z<=.0001||worldEye.z+ray.z*z<-.045)return frame.rgb;
+ // Intersect the finite window slab before testing individual sections.
+ vec2 rake=ray.xy/ray.z;
+ vec2 p=worldEye.xy+(.168-worldEye.z)*rake-vec2(7.225,4.7);
+ if(any(greaterThan(abs(p),vec2(1.39,1.16)+.19*abs(rake))))return frame.rgb;
+ vec2 transverse=vec2(ray.z,-ray.x),a=abs(transverse);
+ // An octagonal corner uses the larger support of its axial and
+ // diagonal vertices. The two pairs of legs have distinct offsets.
+ vec2 leg=a.x>.414213562*a.y?(a.y>.414213562*a.x?vec2(.707106781):vec2(1.,0.)):vec2(0.,1.);
+ vec2 wide=vec2(.037507,.181502)+.005*leg;
+ vec2 thin=vec2(.031996,.171518)+.004*leg;
+ vec4 x=vec4(5.892481,6.766685,7.683328,8.557511);
+ vec4 z0=vec4(.168491,.167505,.167505,.168520);
+ vec4 side=(x-worldEye.x)*transverse.x+(z0-worldEye.z)*transverse.y;
+ vec2 h=vec2(dot(wide,a),dot(thin,a));
+ vec4 gaps=abs(abs(side)-h.xyyx);
+ int k=gaps.x<gaps.y?0:1;
+ if(gaps.z<gaps[k])k=2;
+ if(gaps.w<gaps[k])k=3;
+ vec2 member=vec2(x[k],z0[k]);
+ vec2 reach=k==0||k==3?wide:thin;
+ // The tangent point selects the boundary's affine line. Its
+ // positive half-plane belongs to the wood, including the bevel.
+ float order=sign(side[k]);
+ vec2 anchor=member-order*sign(transverse)*reach;
+ vec2 offset=anchor-worldEye.xz;
+ vec2 normal=vec2(offset.y,-offset.x)*order;
+ // The signed line function is affine in both image coordinates.
+ // Its positive side sees the timber section.
+ float d=dot(normal,ray.xz);
+ vec2 slope=2.*px*lens*vec2(dot(normal,worldAxes[0].xz),dot(normal,worldAxes[1].xz));
+ vec2 width=abs(slope);
+ float major=max(width.x,width.y),minor=min(width.x,width.y);
+ if(major<1.e-9||abs(d)>=major+minor)return frame.rgb;
+ // Exact integral of a half-plane over a rectangular pixel. The
+ // area is linear in the middle and quadratic at either corner.
+ float b=minor/major,s=d/major;
+ float tail=max(0.,.5*(1.+b)-abs(s));
+ float area=abs(s)<=.5*(1.-b)?.5+s:.5+sign(s)*(.5-.5*tail*tail/max(b,1.e-7));
+ vec2 pos=at/px,part=fract(pos-.5),lo=pos-part;
+ float base=d-dot(part,slope);
+ vec4 sides=step(vec4(0.),base+vec4(0.,slope.x,slope.y,slope.x+slope.y));
+ float weight=mix(mix(sides.x,sides.y,part.x),mix(sides.z,sides.w,part.x),part.y);
+ float change=area-weight;
+ if(abs(change)<.0001)return frame.rgb;
+ // All four rays must still land on the intended planes. A lamp,
+ // close book or real opening in front retains its original samples.
+ if(!paneFace46(lo,anchor,member,sides.x>.5)
+  ||!paneFace46(lo+vec2(1.,0.),anchor,member,sides.y>.5)
+  ||!paneFace46(lo+vec2(0.,1.),anchor,member,sides.z>.5)
+  ||!paneFace46(lo+vec2(1.),anchor,member,sides.w>.5))return frame.rgb;
+ // Replace just the excess coverage with light from the opposing
+ // face in this same exposure. Choose the closest supporting texel.
+ bool wood=change>0.;
+ vec2 cell=floor(pos)+.5;
+ float wanted=wood?1.:-1.;
+ float residual=wanted*(d+dot(cell-pos,slope));
+ if(residual<=0.){
+  vec2 axis=width.x>=width.y?vec2(sign(slope.x),0.):vec2(0.,sign(slope.y));
+  cell+=wanted*axis*(floor(-residual/major)+1.);
+ }
+ if(!paneFace46(cell,anchor,member,wood))return frame.rgb;
+ vec4 support=textureLod(lightMap,cell*px,0.);
+ if(support.a<.995)return frame.rgb;
+ float replace=abs(change)/(wood?1.-weight:weight);
+ // A tap behind both glazed interfaces mixes reflected and transmitted
+ // light. Limit the inferred coverage correction at rear tangencies.
+ if(anchor.y>.139)replace*=0.55;
+ return mix(frame.rgb,support.rgb,clamp(replace,0.,1.));
+}
+#endif
 vec3 plankLight(vec3 c,vec3 direct,float depth){
  vec3 eyeRay=worldAxes*vec3((2.*centre(at)-1.+shift)*lens,-1.);
  float y=worldEye.y+depth*eyeRay.y;
@@ -353,6 +532,72 @@ vec3 plankLight(vec3 c,vec3 direct,float depth){
  uniform mat4 reproject;
  uniform vec2 history;
  uniform vec2 previousJitter;
+ // On a translated view a sill can still cover the central sample
+ // even while the four neighbouring rays straddle the snow outside.
+ // Estimate the silhouette's coverage on the previous depth lattice.
+ // Colour the edge using this exposure's two surfaces exclusively.
+ vec3 reveal44(vec3 c,vec4 frame,float z,vec2 uv,float previousDepth,float pastDepth,vec3 previousLight){
+  if(history.x<.9999||history.y>.5||z<.82||pastDepth<1.055*previousDepth)return c;
+  vec2 here=at/px-.5;
+  ivec2 cell=ivec2(floor(here)),size=textureSize(lightMap,0);
+  if(any(lessThan(cell,ivec2(0)))||any(greaterThanEqual(cell+ivec2(1),size)))return c;
+  vec2 t=(uv+previousJitter)*vec2(textureSize(previousMap,0))-.5;
+  ivec2 back=ivec2(floor(t));
+  vec4 prior=vec4(texelFetch(previousMap,back,0).a,
+      texelFetch(previousMap,back+ivec2(1,0),0).a,
+      texelFetch(previousMap,back+ivec2(0,1),0).a,
+      texelFetch(previousMap,back+ivec2(1,1),0).a);
+  // Reject foreground intrusions, moving coverage and any case where
+  // a new face is closer than the previous central ray.
+  float tolerance=.004+.016*previousDepth;
+  if(any(lessThan(prior,vec4(previousDepth-tolerance))))return c;
+  vec2 f=fract(t),p=fract(here);
+  vec4 bw=vec4(1.-f.x,f.x,1.-f.x,f.x)*vec4(1.-f.y,1.-f.y,f.y,f.y);
+  vec4 nw=vec4(1.-p.x,p.x,1.-p.x,p.x)*vec4(1.-p.y,1.-p.y,p.y,p.y);
+  vec4 registered=1.-smoothstep(vec4(.47*tolerance),vec4(tolerance),abs(prior-previousDepth));
+  float was=dot(registered,bw);
+  if(was<=.49||registered[(f.x>.5?1:0)+(f.y>.5?2:0)]<.995)return c;
+  vec4 raw=vec4(texelFetch(depthMap,cell,0).r,
+      texelFetch(depthMap,cell+ivec2(1,0),0).r,
+      texelFetch(depthMap,cell+ivec2(0,1),0).r,
+      texelFetch(depthMap,cell+ivec2(1,1),0).r);
+  vec4 ranges=plane.x/(1.-raw+raw*(plane.x/plane.y));
+  float farthest=max(max(ranges.x,ranges.y),max(ranges.z,ranges.w));
+  if(farthest<max(6.,1.22*z)||any(lessThan(ranges,vec4(.983*z))))return c;
+  // A window must actually look outside. Keep the room's lit paper,
+  // artwork and metal highlights on their original path.
+  vec3 endRay=worldEye+worldAxes*unproject(at,farthest);
+  float exterior=max(max(-endRay.x,endRay.x-9.),max(-endRay.z-8.4,endRay.z-4.55));
+  if(exterior<.08)return c;
+  vec4 nearFace=1.-step(vec4(1.018*z),ranges);
+  if(any(lessThan(nearFace+step(vec4(1.19*z),ranges),vec4(.5))))return c;
+  vec4 nearW=nw*nearFace;
+  float hereFraction=dot(nearW,vec4(1.));
+  if(hereFraction<=.29||hereFraction>=.9995)return c;
+  vec4 r0=texelFetch(lightMap,cell,0),r1=texelFetch(lightMap,cell+ivec2(1,0),0);
+  vec4 r2=texelFetch(lightMap,cell+ivec2(0,1),0),r3=texelFetch(lightMap,cell+ivec2(1,1),0);
+  if(min(min(r0.a,r1.a),min(r2.a,r3.a))<.995)return c;
+  vec3 front=(nearW.x*r0.rgb+nearW.y*r1.rgb+nearW.z*r2.rgb+nearW.w*r3.rgb)/hereFraction;
+  vec4 farW=nw-nearW;
+  vec3 beyond=(farW.x*r0.rgb+farW.y*r1.rgb+farW.z*r2.rgb+farW.w*r3.rgb)/(1.-hereFraction);
+  const vec3 y=vec3(.2126,.7152,.0722);
+  float base=dot(front,y),rise=dot(beyond-front,y);
+  if(rise<.11+1.65*base)return c;
+  float signal=clamp((.006+dot(c,y))/(.006+dot(frame.rgb,y)),.38,1.18);
+  vec3 axis=(beyond-front)*signal;
+  float distancePx=length((at-uv)/px);
+  float trust=smoothstep(.08,.43,exterior)*smoothstep(.49,.68,was);
+  trust*=smoothstep(.11,.45,rise-1.65*base)*(1.-smoothstep(16.,52.,distancePx));
+  float correction=hereFraction-was;
+  // Use both the geometric area estimate and the observed contrast
+  // along the present foreground-to-snow axis to reject unstable shifts.
+  float seen=dot(previousLight-c,y)/max(.01,signal*rise);
+  correction=mix(correction,seen,.43);
+  correction=clamp(correction,min(0.,seen),max(0.,seen));
+  // Preserve both local end points and bound any change in coverage.
+  float lift=clamp(correction,-min(.265,.80*(1.-hereFraction)),min(.265,.65*hereFraction));
+  return clamp(c+axis*(.64*trust*lift),vec3(0.),vec3(48.));
+ }
  // Reproject a static world point into the preceding jittered view.
  // The fourth channel carries its own linear depth, or zero for moving
  // coverage. A newly exposed face cannot borrow a foreground colour.
@@ -394,11 +639,12 @@ vec3 plankLight(vec3 c,vec3 direct,float depth){
     float together=1.-smoothstep(.0016,.0576,dot(separation,separation));
     depthWeight=max(depthWeight,.72*close*together*trust);
    }
-   if(depthWeight<=0.)return c;
+   if(depthWeight<=0.)return reveal44(c,frame,z,uv,prev.w,past.a,past.rgb);
   }
   vec2 delta=(at-uv)/px;
   float motion=length(delta);
   float uncertain=0.;
+  float travelShift44=0.;
   float keep=depthWeight*history.x;
   // Prefer the exposure closest to a real geometry sample. Screen
   // reuse stays depth-tested, so an uncovered edge starts fresh.
@@ -410,7 +656,8 @@ vec3 plankLight(vec3 c,vec3 direct,float depth){
   if(woodland&&past.a>1.5){
    vec4 origin=reproject[3];
    vec2 turn=.5+.5*(prev.xy-origin.xy)/max(.001,prev.w-origin.w);
-   float sweep=length((uv-turn)/px)*abs(1.-prev.w/past.a);
+   travelShift44=length((uv-turn)/px);
+   float sweep=travelShift44*abs(1.-prev.w/past.a);
    float sameRay=1.-smoothstep(.64,3.21,sweep);
    float nearGap=abs(past.a-prev.w)/max(1.,min(past.a,prev.w));
    float farField=smoothstep(2.,8.,min(past.a,prev.w));
@@ -424,10 +671,10 @@ vec3 plankLight(vec3 c,vec3 direct,float depth){
   }
   // Clip in linear colour against the current footprint, including its
   // occlusion and exposure. The small allowance preserves penumbras.
-  vec3 a=textureLod(lightMap,at+vec2(px.x,0.),0.).rgb;
-  vec3 b=textureLod(lightMap,at-vec2(px.x,0.),0.).rgb;
-  vec3 d=textureLod(lightMap,at+vec2(0.,px.y),0.).rgb;
-  vec3 e=textureLod(lightMap,at-vec2(0.,px.y),0.).rgb;
+  vec4 samplea44=textureLod(lightMap,at+vec2(px.x,0.),0.);vec3 a=samplea44.rgb;
+  vec4 sampleb44=textureLod(lightMap,at-vec2(px.x,0.),0.);vec3 b=sampleb44.rgb;
+  vec4 sampled44=textureLod(lightMap,at+vec2(0.,px.y),0.);vec3 d=sampled44.rgb;
+  vec4 samplee44=textureLod(lightMap,at-vec2(0.,px.y),0.);vec3 e=samplee44.rgb;
   vec3 gain=woodland?vec3(1.-.355*dot(at-.5,at-.5)):clamp((c+.006)/(frame.rgb+.006),vec3(.54),vec3(1.42));
   vec3 lo=min(c,min(min(a,b),min(d,e))*gain),hi=max(c,max(max(a,b),max(d,e))*gain);
   vec3 pad=.045*c+.0025;
@@ -437,6 +684,9 @@ vec3 plankLight(vec3 c,vec3 direct,float depth){
    float backing=(1.-uncertain)*smoothstep(2.7,9.,prev.w);
    pad+=min((hi-lo)*(.16+.098*backing),vec3(.057+.026*backing));
   }
+  vec3 relative=abs(c-past.rgb)/(.029+c+abs(past.rgb));
+  float shiftLight=max(relative.r,max(relative.g,relative.b));
+  vec3 needleDelta44=vec3(0.);
   vec3 restore=past.rgb;
   if(woodland&&history.y<.5){
    // The bilinear reprojection removes more contrast on a half-texel
@@ -456,12 +706,53 @@ vec3 plankLight(vec3 c,vec3 direct,float depth){
    vec3 upper=max(past.rgb,max(max(l,r),max(u,v)));
    float calm=(1.-.71*uncertain)*(1.-smoothstep(25.,55.,motion));
    restore=clamp(past.rgb+0.48*calm*yy,lower,upper);
+   // A subpixel twig can miss the whole current footprint even when
+   // the reprojected snow behind it is still visible. Preserve a small
+   // part of that fractional coverage only on a stable, distant layer.
+   float depth44=min(z,min(prev.w,past.a));
+   float static44=min(min(samplea44.a,sampleb44.a),min(sampled44.a,samplee44.a));
+   if(history.x>=.9999&&depth44>6.&&static44>=.995&&shiftLight<.55&&motion<41.){
+    vec3 limited44=clamp(restore,lo-pad,hi+pad);
+    vec3 shape44=clamp(past.rgb+(.48+.187)*calm*yy,lower,upper);
+    vec3 bound44=min(.42*(upper-lower)+.06*(hi-lo),.113*(c+.07));
+    vec3 request44=clamp(.69*(shape44-limited44),-bound44,bound44);
+    float peak44=max(max(abs(request44.x),abs(request44.y)),abs(request44.z));
+    float gap44=dz/depth44;
+    if(peak44>.0005&&gap44<.07){
+     vec3 point44=worldEye+worldAxes*unproject(at,z);
+     float outside44=max(max(-point44.x,point44.x-9.),max(-point44.z-8.4,point44.z-4.55));
+     float accept44=smoothstep(.06,.47,outside44)*smoothstep(6.,12.,depth44);
+     accept44*=1.-smoothstep(.012,.07,gap44);
+     accept44*=1.-smoothstep(.21,.58,travelShift44*dz/past.a);
+     accept44*=1.-smoothstep(.31,.55,shiftLight);
+     accept44*=1.-smoothstep(16.,41.,motion);
+     accept44*=smoothstep(.0005,.002,peak44);
+     // Test each member of the bilinear footprint. A depth of zero
+     // means moving coverage and cannot represent a stationary bough.
+     ivec2 cell44=ivec2(floor(t/dp-.5));
+     vec4 depths44=vec4(texelFetch(previousMap,cell44,0).a,
+          texelFetch(previousMap,cell44+ivec2(1,0),0).a,
+          texelFetch(previousMap,cell44+ivec2(0,1),0).a,
+          texelFetch(previousMap,cell44+ivec2(1,1),0).a);
+     float near44=min(min(depths44.x,depths44.y),min(depths44.z,depths44.w));
+     float far44=max(max(depths44.x,depths44.y),max(depths44.z,depths44.w));
+     float spread44=travelShift44*max(abs(1.-prev.w/max(1.,near44)),abs(1.-prev.w/max(1.,far44)));
+     vec4 bilinear44=vec4(1.-f.x,f.x,1.-f.x,f.x)*vec4(1.-f.y,1.-f.y,f.y,f.y);
+     vec4 mask44=1.-smoothstep(vec4(threshold),vec4(2.7*threshold),abs(depths44-prev.w));
+     accept44*=smoothstep(.752,.946,dot(mask44,bilinear44));
+     accept44*=smoothstep(6.,11.,near44)*(1.-smoothstep(.18,.75,spread44));
+     // Keep the first exterior texel beside a nearer window frame or
+     // foreground branch on the original reconstruction too.
+     float surround44=min(min(distanceAt(at+vec2(px.x,0.)),distanceAt(at-vec2(px.x,0.))),
+                          min(distanceAt(at+vec2(0.,px.y)),distanceAt(at-vec2(0.,px.y))));
+     accept44*=smoothstep(4.5,8.5,surround44);
+     needleDelta44=request44*accept44;
+    }
+   }
   }
-  vec3 old=clamp(restore,lo-pad,hi+pad);
+  vec3 old=clamp(restore,lo-pad,hi+pad)+needleDelta44;
   // Shiny objects and transparent layers can have independent optical
   // flow. A changing highlight has a shorter memory than flat paint.
-  vec3 relative=abs(c-past.rgb)/(.029+c+abs(past.rgb));
-  float shiftLight=max(relative.r,max(relative.g,relative.b));
   if(woodland && shiftLight>.59)keep*=1.-.14*uncertain;
   float opticalChange=woodland?.072+.062*uncertain:.72;
   if(!woodland&&shiftLight>.13){
@@ -507,6 +798,22 @@ vec3 plankLight(vec3 c,vec3 direct,float depth){
     vec3 high=max(past.rgb,max(max(l,r),max(b0,a0)));
     old=clamp(clamp(past.rgb+1.31*span*bend,low,high),lo-pad,hi+pad);
    }
+  }
+  // A fixed eye keeps the same ray even when the registered pixel
+  // switches between a needle and distant snow. Only extend support
+  // under a stable sky and with clear coverage around this sample.
+  if(woodland&&history.y>.5&&history.x>.999&&past.a>1.5&&motion<34.){
+   float openSky=min(min(samplea44.a,sampleb44.a),min(sampled44.a,samplee44.a));
+   vec3 Y=vec3(.2126,.7152,.0722);
+   float hit=smoothstep(.995,.9995,openSky)*smoothstep(2.,7.,min(past.a,prev.w));
+   float contrast=dot(hi-lo,Y)/(.027+dot(hi+lo,Y));
+   float crossing=smoothstep(.04,.38,contrast);
+   float coverage=hit*crossing*(1.-smoothstep(15.,34.,motion));
+   float tolerance=1.-smoothstep(.48,.80,shiftLight);
+   vec3 border=min(0.1180*(c+.059),0.3900*(hi-lo));
+   old+=coverage*tolerance*clamp(past.rgb-old,-border,border);
+   float memory=mix(0.9190,0.9710,smoothstep(.08,.53,shiftLight));
+   keep=mix(keep,max(keep,memory),coverage*mix(0.9200,1.,tolerance));
   }
   return mix(c,old,keep);
  }
@@ -557,7 +864,15 @@ void main(){
    }
   #endif
  }
- vec4 frame=textureLod(lightMap,at,0.);vec3 c=frame.rgb;
+ vec4 frame=textureLod(lightMap,at,0.);
+ #ifdef MOVING
+  if(history.x>=.9999&&history.y<.5)frame.rgb=joinLight46(frame,z);
+ #endif
+
+ #ifdef MOVING
+  if(history.x>=.9999&&history.y<.5)frame.rgb=casement46(frame,z);
+ #endif
+ vec3 c=frame.rgb;
  #ifdef TRACING
   // The existing bilateral weights reject colour across depth breaks.
   // Hits replace a small amount of the baked response, misses leave it intact.

@@ -171,7 +171,10 @@ function illuminate(exterior,data,uniforms){
       g.computeBoundingSphere();
     }
     // Thin twigs resolve over the sky and ground, before pine sprays.
-    if(types[i]==='BARK')node.renderOrder=900.25;
+    // The dusted and bare limbs have different textures. Their
+    // decoding order must never decide which branch receives partial
+    // edge coverage on top of the winter sky.
+    if(types[i]==='BARK')node.renderOrder=i===6?900.25:900.375;
     applySnowMaterial(node.material,uniforms,types[i]);
     offset+=n;
   }

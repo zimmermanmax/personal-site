@@ -165,14 +165,42 @@ function warmGrain(){
   requestIdleCallback(next);
 }
 
+// Three measured print regions per panel. Decode only while a volume is in
+// hand. Columns hold the title, subtitle and byline. The 18 earlier ornaments
+// keep their own registration. The actual sampled pigment makes the strokes.
+let foldedLetters;
+function plateType(held,side){
+  const {fore,rear}=held.print;
+  if(fore<0||!side||side<0&&(rear<0||held.book?.description?.text))return null;
+  if(!foldedLetters)foldedLetters=atob('HTfiigWsAAAAAAD/LBjTIgWtGmrlg98HOEDHaN8HKhjVIt0HFaSY2rQEFYuPorQEFeaK8bQEGqfl1pcEAAAAAAD/RhS5HZcEETbtd6oFAAAAAAD/ERC/G6oEF67o2SrwKpbVqyrpJOXb8CruGaHuwRfbAAAAAAD/TuXu8hfZGKLn2xbZAAAAAAD/PBPDHRbZEFLrdxf8EDS3UBf2EhDpGxf7FrDozwjcM6HMrgjZKBTXHQjcEK7q6dYQEKKQrNYQEQeTGRPgPk7BdzAAJjbYTDAAOw/EGS8AEbHt6/wIEJuUr/sIEAt1FQn9GlzlfPwWKj7VWvwWMBfPI/wWN2XIigWASTe2YwWAKRjWIgWBEFbCfKsEEDucT6oEERB5G6wENxLIYArrAAAAAAD/HObj8ArrE0vraxDrFz7oSRDpPQ/CGRDsKkvVdw/8Gz3kSQ/5JA/bGQ/8EaXu49IFAAAAAAD/EQvqFQbdEMPt1vwREJ3SwPwREAuAFRL9ETPuXRrnFx3oMBrrROa78BrqGVnmgtYHKUHWVtYHJRfaI9YHELTv9OMVEJ7JsuMUEAusFRbsTVayigO0MUPOVAO1GxjkIgO3GU/lZ/wUW0CkTfwULxjPIvsUFMDr1A3pQqK9vg3lIQ7eGA3rF5/txgf9rpHunQf9Rubu8Qf+ERzuVg3rAAAAAAD/MebN8A3tE07saksCMDTPS0oCFg/pGUoCGEvmd3EFJjzZSHEFGQ/mGXEEITfditYFAAAAAAD/GxjkItYFFaPr2p0EFZTEoJ0EFeah8ZsEEDXBfBHnAAAAAAD/EQ/HHBHpESnuSAfaYBufJwfZQeS98QfdGrPl5wjpGKbnsQjoNxPIHQjqELN71vwFAAAAAAD/EAu0FQb9EU7NfBHaED/PSxHXERDYGxHcGlLlieELJkbZUOEKOBTGJuEKEZXg9N4GAAAAAAD/EQfBGQfoIkrcdwrrHzzfSArkNA/LGQrrEqrtxxrZI5zcqBrLVeWq8BrZF7Lo4wnpHaPisAnpGBPnHQnrF6Xtwg/re47uow/qeuXu8g/tEpbt0A39AAAAAAD/I+Xc8A39FDrrbgnpAAAAAAD/Fg/pGQnpF63o4ocEZ56YqocEMhLNH4cEEKHN6N8PAAAAAAD/EAuLFRDjF5no47EEAAAAAAD/LRTSHbEEHkngcg7nNzrIRg7oGw/jGQ7qOKfG1wbZN5nHpQbYJ+XY8AbaE0rsbBfrEz3sSBffOw3EGhbnKqLu2gnmcJTunwneU+bu8QnpEiztVRDbOB7GKhDaMubN8BDeF7Xo2Bb8RJm7sBX3MhLNHxX8Fp/t2g3bFo6CnQ3dFeaG8Q3eFpXrzQbrAAAAAAD/Feaq8QbuEEvseQ/bEDyuSQ/bERDkGw/dGsHl9cYEKKvXvsYEEQ7uGMcERk24dgTdKTfWSwXbOA/HGQXeGJrn4xDmAAAAAAD/GxPkHRDnGVXmbvsaODvHUvwaQhi9IvoZFqDtyQ3ol5Lung3gG+bu8Q3qEVO8fBHrETTMURHsERC6GxHsGi7lTyz3QBW/LCzrSua18Cz5FMLr55ICKKrXwJICMg7NGJECE6zsxMkCJJXbqskCEuTt8MkCJ6zYz8sDOpXFqswDMuXN8MwDFaPd2rMCFYqHobMDFead8bMCFTPpXw7bHx/gKw7cKuLU9A7eIane2RX9ZpaZohX6QuW98BX9FLvr4g3dKK/WuQ3dGg3kGQ3dJLLb6JkEHaTisJoENBTLHZoEFLTr4KAEAAAAAAD/Jg7YGKAEM03Md3gENzXISngEFg7pGXgEEVDlcQ/bETeVTQ/TERCmGw/aKk/VdhDoHzzfSBDoFA/rGRDqIa3u2p4ET5LupZ4FPubu8Z8DERnuWQ/9AAAAAAD/E+bs8A/9Fang2hz8FZLbphz8Fufo8Bz8EVSKfAjaETTFUQjbERCDGwjaHE7jd7IEOjjFS7IENQ3KGrIEFyzoYMQEOR7FKsQEKubV8MQEOErGd7AELzzQR7AFLA7TGrAEKk7VieEUY0CcTOEVKBjXIuEUF6bt1BHrT4/toxHlgObu8RHrErDtzLUEFZrprrYFRuW48LQEF5nn4w39AAAAAAD/KhTVHA39GUrmd+MIAAAAAAD/LBjTIuMIGUXmfPwHAAAAAAD/JRjZIvwHFqTGyBTpFZXTohTpFeaf8RTsFzDodRP8AAAAAAD/Fw/oGRP8FpftyroDAAAAAAD/FeWT8roDETHtfBvpAAAAAAD/ERCtGxvqFKrrvAbdAAAAAAD/EeXt8AbgGabu0LwDbZHupL0ESOXu8rsDNY3K2QzrAAAAAAD/H+Xg8AzuEbPu89IaEZqmsNUaEQrlFRzdEavu3vwIAAAAAAD/EAuhFQr9EbCU9NYJEKK8rdYIEAueFQrdGUjmf9IVAAAAAAD/NxfII9IUFD7rbAnqAAAAAAD/IA/fGQntE6rs6p0EAAAAAAD/JQ7aGJ4EEKHn6AWkAAAAAAD/EAuiFZwDErft3hzaAAAAAAD/OA3HGRzYFJ7rzQnYAAAAAAD/H+Xg8AncGJbn5xfqAAAAAAD/KBTXHRfrEFLUfBrsEDWnUBrtERCtGxnvET/ubgzrAAAAAAD/ERC/Gw3uMpXN0bwEAAAAAAD/SOW38LwDGZPuz6sFAAAAAAD/U+bu8asFEJvs7uMXAAAAAAD/EAt3FRnsIFrfidYNOjvEWNYORRi6ItYMFLvr2RHpAAAAAAD/LQ7SGBLsGmjlitIGJUraZtIFQhi9ItMFF6LtuKYEcJTun6YFHOXu8qUEETftdhf8AAAAAAD/ERDcGxf8EbDn9OMaEKTYruMZEAu4FRzoFFrrawfrLT3SWAfpFA/rGQfsFZLr1IIDAAAAAAD/FeaP8YIDGVzleAWTSDe2WQSTNRjJIgSVFLfr3YsEAAAAAAD/Jg7ZGIkEET3ucBfmAAAAAAD/EQ+lHBfoEEfqcJ0FEDXhQp0FEhHrGp0EFJTr0ncEAAAAAAD/HuXh8HYEE0frXRDpAAAAAAD/Sg+1GRDrFEPrYgv9AAAAAAD/Gw/kGQv8H7HgzxLoL6PQrxLjMhPNHRLqHL3i9J0FJK/bup8FLQ7SGJ0FGUvmdQaGAAAAAAD/NxjIIgaIEaPu5gWFAAAAAAD/EAtKFX4EFqLt2A7mFZSyoA7jFeaw8Q7oFEnrZhDpMTvORxDoKw/UGRDrGC3mYQnnMR7OKgnoMObP8AnrEbLu8dYcEKftr9YbEQzsFB/WE67s5pcEAAAAAAD/Pg7BGJcDFaXrvBXrAAAAAAD/Fea38RXtGZbuzAzrAAAAAAD/SObu8QzvETHufAn9AAAAAAD/ERCnGwn9fqPuv6oEAAAAAAD/WObu8aoEEVTmfBzcETGOURzcERB+GxzeJkrZdwTrGjzlSATpMw/MGQTtEp7tyIkEAAAAAAD/SuW18IkEN6rI1QTrE53sqAToO+XE8ATsHhLhXhbZAAAAAAD/PObD8BbZG1fkfPwSMz3MVfwRQhi9IvwREVPefB39ETSvUB38Eg7jHR38JKPa8RfbAAAAAAD/MQ7OGBffEE7qd6UDEEDkTKUDERCFG6UDEqvtzAj9OpHFqQj+MeXO8Aj+Fajk2g/bFYeIpg/aFeaR8Q/cGkflegXWAAAAAAD/LhjRIgXXLC7Tdx7pAAAAAAD/JQ/aGR3pQSu+RR3aRx24KRzQO+TE8R3YFFDrdmsELy7QTWsEKA/XGWsEFUjqWQnaQTq+RgnYQg29GgncEpzsy6YEAAAAAAD/LOXT8KUEGVjmewbWIUPeVgbVQhS8JgbXF6PtwhPuIpXuoRPvFubt8RPuEEDsbbYEAAAAAAD/ERB3G7YENI3u2gnpAAAAAAD/G+Xu8gnrRae62AX9QZm+pQX8RuW58AX9FEjrVgvrODrGRgvpIw/bGQvsJbPa6Az9N5fIsAz4IhTdHQz9JLDb2gXZQaK+rgXWKBPXHQXcGLXnyAnrOZ7GswnqFhPpHQnsEE+8fArpEDm8TAriEgyWHwrrFqXt2A/pa4/tog/ppebu8Q/sEJXD9OEdAAAAAAD/EAuwFR7oELHt49IHEJmBr9QHEAuvFQjbEFDXfMwEED2iScwEERCYG80DEK/t7QW5EKLNrQW5EAunFbMEEUrta3wEEDx0SH0FERDMG30EFaLnxCHYFZOnnyHaFebE8SHcGaLutqoFYJPun6oFMeXu8qsFFLzr53AEGa7lunEEOA7HGHEEGVTmhNYJHEXiUdYKLBfTI9YJESztSaoEQR6+KqkFO+bE8KoEFcPq6BDoI6zcwRDnOw7DGBDqJK3b2RP9KpfVqxP9NuXJ8BP9GULmf9YRAAAAAAD/MxTMJtYQEUvuYi3/ED2OSS32Eg2eHi3/GVzmh9IWPUHCVNMWMBfPI9IVEE7IfBb8EDiJTBb8ERDeGxb9HCzjXxLpQR6+KhLaMObO8BPpKq3u2sAENI/uq8AEc+bu8cAEEqftuBL8N5nIpRL3KOXW8BL8OVfGbhTZL0PPVRTQQg+9GRTaELLC9AW2EJ2+sAW2EAuAFa4DGK3u2An9PY7uqwn8WuXu8gn9Iq3d2Q/pIpvdqw/qL+XQ8A/pFJ7ryBLeAAAAAAD/M+XL8BLeNzzIieElAAAAAAD/OhjEIuEkGqLuzSXbcJTunyXZIuXt8iXdETLue6IEAAAAAAD/ERCJG6IEErnt5xDpSKu3txDqLA7TGBDrGLDn3w7rMqLNrg7rNhTJHQ7tMKjP2Cn8MZrOpin4LuXQ8Cn8H6rg2KcENJbLqKcEO+XD8KcEERXuXR/8AAAAAAD/Tuax8B/8Er3s2CPmQae+uiPmLgrRHCPrE0zsdqUEQze8SqUEJw/YGaUEKkvVdwbsGT/lSQblPw/AGQbsEUvuZAncED6VSAneERCcGwnfFL/r2iPZLqrQvSPMMg7MGCPaF7Ho4wn9MKLPrgn8PxLAHgn9Ei7tQhPoNRXKLBPiOObH8BPqELbq5PsIEJm9tPwIEAuNFQn+ELXq2gW0EKDYswSzEAuwFawDEzLscxjZAAAAAAD/Qg+9GRjbFDbrbrkFAAAAAAD/KgrVHrkEETDuYLEENxnILrEEMeHO9LEEFabC2jQBFZGspDQBFeWA8jQBITfeidUFAAAAAAD/LRjSItMEGVPliNMSIEXfUdMRGxjkItMREbPt3wXJEZ2YsAXJEQvqFcAEE0nrdxbbLzvQRxbaHg/hGRbcKI3X2RP9AAAAAAD/JOXb8BP9N7/I9KADJa3auaADEArvG6ADErDs1xHdJJTbrhDdIeXe8BDeFqbt1AjrbZHupAjrb+bu8QjvEU7SfLwEEDaITLwEEgywH7wEES/uRhjaQRa+LBjRFOLr9BfYHa3iyKMEOJjGq6MFLeTS8aMEHKzj2hHpF5foqhHqLeXS8BHrEbbt5NYaEZ7is9YaEAuUFR3eEFSjfA3bEDWJUQ3bERC5Gw3dEqft0x3bPJnDpR3cFeXq8B3dETTteRfeAAAAAAD/ERDBGxfgEbLu8/wVEZuhr/wUEAttFRf8ELDu59MbEKLLrtIaEAuXFRzbEa7t2vwYAAAAAAD/EAt+FRr9Fp/twhLrAAAAAAD/aObu8RPrFUnqcRf8ITvdRxf4KQ/WGRf8GaXu1hb8a5Duoxb4Vebu8RX8NzDIYCLsMxnMLiLjRea68CLqPTbCYB3cIhfdMx3cEubs8B3fHUjhd7oERTq6RrkFPg/BGboEFavpww7bFY/QqQ7dFubn8Q7eFZq/2ZoEFY2jmJoEFeax8ZoELb/S9AjZLajSvQjcEA3vGQjdFY3q2bcFAAAAAAD/Q+W88LcEFsfo9RXrFKjqxBXtEQ7uGBXuFKzr6JIEAAAAAAD/EA3vGZIEGVPmduMMRT66UeMMLhjRIuMMELTs3fwMEJ/DsvwMEAuGFQ39Ebnr9NYYEZy7t9YYEQrnFRveEVDtaxbcETmxThbcERC8GxbfGazuxpgEQIntqZgEF+fu8ZoEEp3syRbeAAAAAAD/FOHr8xbeIzDcYBLbORfGLhLcM+bM8BLdGVnmhQWpLDvTVwWoJRjaIgWqEJXC89YNAAAAAAD/EAuTFQ/fE6ns7ArZAAAAAAD/Gg7lGAraH8Dg9AjcN6LIvgjcOA7HGAjeEE/sdwnrEDqpTQnrERDNGwnsGjvlhuEJAAAAAAD/Rxe4I+EJIkrdd6QEIjvdR6QEOw/EGaQEELXj9AWjEJ+mswWiEAvAFZsEFErqd6cDKjzVSKUEPA/DGaUDFL3r8JcEOaXGu5cEEw7rGJYEETztcbMDAAAAAAD/ERBuG7MDEcHt3OEZEJuev+MZEAulFRzpEJzs7QXIAAAAAAD/EQvsFb4DE9Ds5rgFMaDOzrgEKQ7VGLgEGlHlduMVKkTVT+MVIhfdI+MVGVjmfgWsHELjVQWtGhXlJQWvEajt4OEMAAAAAAD/EAucFQ7oJUfadgnpTTmyRQnjQAu/HQnqFEvrcxzrMzLMSRzjMg7NGhzoFZXqzQ/9AAAAAAD/FebH8Q/9OqnF2b8DQ5a8p78DJeHa9L8DEUvtdRL8ED2pSRL8ERDEGxL9F6To2RP8AAAAAAD/FhPpHRP8EEHraxPrAAAAAAD/ERCVGxPsELHr3+MJEJuYr+MIEAuXFQroFYfe2qoEAAAAAAD/FebZ8aoEEpntzTIBAAAAAAD/G+Tk8TIBFaXq1RbYFZjDohbWFuKi9RbcEDHgfA7pAAAAAAD/ERDQGw7qGUjmeAaxAAAAAAD/NRTKJgazEiPtVBfpAAAAAAD/H+bg8BfrEjHtXw/cIBzfLw/XL+TQ8Q/dELW69PElEJ+ksvIlEAuYFSj0ELTs6wWkEKLEsQanEAuNFZ4ELE/Sd7UEJjbZTLUEPg/BGbYEFaW22hDYFZCooxDaFeaI8RDcPK3D2Sz7LJXTqiz3JeXa8Cz7EU7ubh3qEDaRSx3jEgzEHx3mELnr8/AkEJ2lsPEkEAu1FSf3KlDVdwz9FD/rSgz6QQ+9GQz9M0vMd8AFPTLCScAENQ/KGcEEUKfu25YEfYnupZYEhubu8ZUEGlnlifwMODvHV/wMQhS9JvwMEcXu4gV0EaPdwgV0EAuFFXAEEJSk9QPRAAAAAAD/EAuUFc0DEbft7+MUEZa1tOMUEAvEFRjrGVPlgOMOJUXaUeMOPRTBJuMNEq7tyxfrLZbSqxfjUOWv8BfpEUvtaZsDED2QSJsDEgzKH5sDETHmfBnnAAAAAAD/ERDRGxnnEa6E9NYUEKKIq9YTEAuLFRXaFEHrbLEEUzWsP7EEJA/bGbEEGaPu2Aj9LZbuoQj9KuLt9Qj9Eb7u1uMGEZmyu+MFEAuQFQbrEUnsbQT9EDtmRgT9ERBoGwT9EbLt4fEmEZmUr/AmEAu4FSn3Qi+9YH0EFyHnLH0EMObP8H0EELLW9OIDEKK7reMDEQeQGQTrFbXpzrEEFZe3s7EEFebB8bEEGVTmbwW5Rjy4UQW5GhjlIgW6EVLteRH9EDSMUBH8EQ+dHBH9EbLt6tIEEZinr9MEEAt2FQXbET3ucB38AAAAAAD/EQ+LHB38Ganu0L0DXozupr0DZubu8b0DGlfldgWwMUHOVAWwGhjkIgWxETDuWgX9OBfHLgX9Q+a88AX9ELnt0NYSAAAAAAD/EAurFRXfK6zU2BLmOpnFqRLhJ+XY8BLmEjPtW6oEEhrsMaoEQ+a88KoEE73s4DIBPajCujEANQ7KGDIAMlPNiQWMRjy5UQWNKRjVIgWOFaDqtg/oFZJ0ng/rFeaI8Q/rE0zsdQ7dQjK9SQ7YPg/BGQ7dEVG0fBnpETrLTxnqERChGxnrELPs7uEOEJZpsOEOEAuTFRDpEJTj9QXSAAAAAAD/EAqUFs0EF7Po4LcEQ528sbcEQBS/HbcDELHr5vEoEJ2er/EnEAujFSr2PlvAieMQIUfdUuMQPRTCJuMPEhrtVhL8AAAAAAD/S+a08BL8EqftuY8DNJnLpY8DKeXW8I8DGkjleNYDAAAAAAD/QRe+I9YDEi/tUxPaQhO9LBPaOOTH8RPaEjTtXRzbNh/JMRzXJuHZ9BzdQK2/2Q39Ko3Uqg38FOXr8A39F0joXxLbQTq+RhLQPQ/CGRLaELCr89YEEKLcrtYEEQftGQXeFqXt1xTcYI3toxPXdubu8RTcES/uWMQENBrKLcQEJeba8MQEELTs1AO/EJ+ssgO/EQeLGbgDFDHrdB38AAAAAAD/GA/nGRz8EL2p9PwPEJ6yuvwPEAtkFRH9GVLmheMGKkbVUOMFLxjQIuMFEa/K9P0rEKGzrf0qEQfcGS3+FaSN2w7ZFZfbog7WFeXr8g7aFKjr7AzsAAAAAAD/Jw7YGAzuEK/u3NYWEKG0rdYWEAuBFRfZPTTCYRf8PBXDMRf4E+bs8Bf8ESnuSzMBVRaqJjMBS+a08DMBGMPn9bAEIaXewbEEGA3nGbEEESfuS58EAAAAAAD/E+Ls9J8EGVjmfASuJEDbVQWsQBi/IgWuIDDfYBbpNBrLLhbqOubE8BbsEiztQq0EOR7GKq0FOubF8K0EET/ubbMFAAAAAAD/EQ/oHLMFEbC/9eEQEKLYruEPEAvpFRPtE7vs5hfrOK3HuRjaUQ6uGBjqEbTs5uMNEZ6yseMNEAuhFQ7oKlPViuMERD27UeMEGhflI+MEEbLs3PwQEKXtsPwPEQq2FRH9ELGO0gW8EJ2wrwa+EAu0FbUEEabu4+MQAAAAAAD/EQztFRLsGTvmhtYYAAAAAAD/NhfJI9YXEJzr7NYUAAAAAAD/EQevGRbaGrDl2GoEMJHPrmoEPuXB8GoEGV3mdwOgIT7eWgOhMxjMIgOiFqHG2xfnFZKCnhfpFebX8RfrFa3q0iXmP5e/qyXgEubt7yXqELTM9AXUEKDlsgXVEAuIFc0EEbXt6gWREKG3swWREAtxFYoEN1TIiQW2HEbjUgWwKBjWIgW3EVLsdwz9ETrjUAz8EhDtGwz9EVHueyLbETnhTyLXEhHnGiLbGrrl9BfsN6zIuBflEAzuGRfrJr7Z9aYEGrDlu6YEOw7EGKYEEVThfBfoET3bURfpERCcGxfrML7P9BLmG6jkvBLfHw7gGBLoHbDi6B/8PqLBrh/uNQ/KIR/8Fo7t1BLbAAAAAAD/OOLt9hLaEr7t15cEMqTNvJcEQw68GJcEIqHt2hLbXZPunxLWWOLt9RLbGVXmfPAkQD++UvEkMBjPIvAkELjr6uMHEKPuteMHEAuRFQjuEzTscRLmAAAAAAD/QA+/GRLmEbns4dMVEZfCt9MVEAt0FRfaEFDreYsEEDKnTosEERCvG4sDEzbrbgnqAAAAAAD/OA/HGQnpE7Pr4X8EAAAAAAD/OQ7GGH0EEqntyIEEIprdp4EEHuTh8YEERbO6y7IEAAAAAAD/OBPHHbIEFD3rZxL8AAAAAAD/Ow/EGRL9FpjtygnaAAAAAAD/FeaT8QnfFMDr1Aj9AAAAAAD/Mg7NGAj9EU7tYsQEED/sS8QFEhDFG8QEHRLiYAnqAAAAAAD/N+bI8AnsMK3P2QXqJ5TYqwXoPuXB8AXsERruWAX9AAAAAAD/OObH8AX+KTTVdhf8AAAAAAD/OA/HGRf8L63Q2RzaLJPTqhzaMOXP8BzcHrHh1wnZJKLbrgnaKRTVHQnbFZXa1KoFAAAAAAD/FeWa8qoENDfLiuIRAAAAAAD/XxifIuEQEhztVg7rAAAAAAD/I+Xc8Q7sERTuXgvpAAAAAAD/Xuag8AvtGqbl1g7ZAAAAAAD/KBTXHQ7cHU/icfwEAAAAAAD/PRjCIvsEIKXfwQvbAAAAAAD/J+XY8AveEKHP5wTBAAAAAAD/EAt1FboDEprtzBv8AAAAAAD/QeW+8Bv8FLDr5QvsAAAAAAD/UQ6uGAvtM5/uwhb8AAAAAAD/rebu8Rb9F7fo2sQEGqbkscQEKBPXHcQEQKHuwxXoaZPunxXmeubu8RXrEDvrcgzaAAAAAAD/ERChGwzcEDHLfBrbAAAAAAD/ERBmGxrdEznsbJYEAAAAAAD/JA/bGZYEOTfGigXKAAAAAAD/PRjBIgXMEK/u2uENAAAAAAD/EAuOFQ/nGk7lc9YSAAAAAAD/GRjmItYRZJXuzQXaAAAAAAD/YOXu8gXcErTs4RnsAAAAAAD/KA3WGRnvEaTu5fwgAAAAAAD/EAuZFSP8EEXpZwXqAAAAAAD/ERDEGwXrFDbrbhPbAAAAAAD/IQ/eGRPfFafZ2gvaFZSTnwvUFeaZ8QvbFZTqzgbcAAAAAAD/Feas8QbeFort18QEAAAAAAD/eebu8cQEF6zo0RvYAAAAAAD/PxS/HRvYMqfN1hrsAAAAAAD/VhOpHRvvPrDAxg/bQaK+rg/YOxPEHQ/dGU3md6cEQDO/SqcELQrSHqYEFC7rRhPqISDeLBPoIubd8BPsFqbo2A7rAAAAAAD/FxPoHQ/uEJTm9PwYAAAAAAD/EAvGFRv+F5vo4gXbAAAAAAD/GBTnHQXeMy7MYAncRRW6KwnZS+Wz8QndJI3b2AbZAAAAAAD/HuXh8AbbE6js7QjZAAAAAAD/OA7GGAjcET3ucAvpAAAAAAD/EgzmHgvqKy7UdxD8AAAAAAD/Mg/NGRD8EUvlew/oED2bSQ/kEQ/MHA/pFE7rb6sDMzLMS6sDFA/rGasDFMLr5y8ARay6vC8AIg7dGC8AFEnraQfbJzvXRwfaFA/rGQfeESvtV5AFQh29KZAFFOHq9JAEGLDnzw38OKLGrg38JBTbHQ39F6Dn3aEEAAAAAAD/IBPfHaEEFrDoxQ3rQaK+rg3nORDFIA3tFE3rcxnZJy7YSxjYPg/BGRjZGi7ldwvlAAAAAAD/HA/jGQvlEqTtwRz8AAAAAAD/JuXZ8Bz8MaDO9MYEAAAAAAD/Ow7EGMYEF6/o5QTcPaDBrQTcPhPBHQTeEU7sdC78ED/qTC74ERDIGy78ISzdTxLmKx7UKhLjJeTa8RLoFL/q85kDFrLpvJkEOw7DGJkDFMTr68YEMqbNwsYFKg7UGMYEELPr7NIhEJ3LsdIfEAuaFSPZFFDqZcUEIzrcTcMEQQ+9GcUEMjDNYYsFFCXqLosFPObC8IsEEVS6fJwEETzPUZwEERCDG5wEEU7sZRLrED/hSxLlERDWGxLsIi7cYA3ZFSLqLA3WGebm8A3aKlDVdxXqGDrnTRXsOgrFHhXrGVbmeOEKOD/HU+EKNBjLIuEJFKvr1in8LJTTqSn7O+XD8Cn8EE6cfC4AEEHFTC4AEg2YHi4AFqfp1gfdAAAAAAD/LxPQHQfeHrTh2bwEHpHhrrwELOTT8bwEJsXY07cDAAAAAAD/VEerULcDOl7FecAEAAAAAAD/Id/e6MADRL+74BP9AAAAAAD/QEy/VBP9Q8S83AntAAAAAAD/J0vYVQnsLMjT1hbdAAAAAAD/Sku1VRbdO83D46ADAAAAAAD/QU69V6ADAAAAAAD/AAAAAAD/AAAAAAD/RcK63QfpAAAAAAD/N0nIVwfrPcjC1g3eAAAAAAD/Qky9VA3gOGDGeakEAAAAAAD/SNy366kEZWSacrgCAAAAAAD/GuDl6LgCPsjA1osEAAAAAAD/Qky9VIoDQsi967MEAAAAAAD/ME7OWLMEUsis1psDAAAAAAD/PknBV5sDNM3L4xnqAAAAAAD/NU7KWBnlKtLV3hHvAAAAAAD/Qk69VxHwL8bQ0qoEAAAAAAD/VEeqUKoELNHT37MDAAAAAAD/Wk6lV7MDU8ir1hPoAAAAAAD/TU6yVxPqPmXBcSr3AAAAAAD/Qd++6Cr4Rcm51RfjAAAAAAD/SUy2VBfjRWS6chLwAAAAAAD/H9/g6BLyHcTi2qcEAAAAAAD/Q0y8VKcEXGSjcgj+AAAAAAD/Qt+96Aj+QsG82Q39AAAAAAD/Q0e8UA3+MMjP1gnvAAAAAAD/Q0y8VAnvH8jf1gj9AAAAAAD/PkzBVAj+Tciy1gjoAAAAAAD/QEy+VAjrQmW9crQDAAAAAAD/Vd+q6LQDLcLS3A7pAAAAAAD/REy6VA7nLXXRgRP8AAAAAAD/O1XEXhP8J2TYcrwDAAAAAAD/Ud+u6bwDRsa50ksCAAAAAAD/N0fHUEoCN2TIcgn+AAAAAAD/TN+z6Qn9Q8a80pcEAAAAAAD/Vk6pVpcEGW7miBjbAAAAAAD/VlWpXhjbKMXW0wnqAAAAAAD/I0fbUAnsHcni1RvtAAAAAAD/Rky5VBvqVcmq1QbhAAAAAAD/LE7TVwbhGW7miBzpAAAAAAD/S1W0XxzrN8nI1QzuAAAAAAD/Pk7BVwzyJ7vX4wbgAAAAAAD/J0zXVAbgAAAAAAD/AAAAAAD/AAAAAAD/NcPK3L8DAAAAAAD/PEvCWr8DI8jc1p0EAAAAAAD/TEyzVJwDLb7S4xHrAAAAAAD/PUvCVRHqLsnR1SrvAAAAAAD/Q068VyntLGXTcRfcAAAAAAD/RN+66RfXMNLP3hL9AAAAAAD/N07IVxP9Sby24hPeAAAAAAD/Tk6xWBPdQsi91gr9AAAAAAD/RUy6VAr9Q8u85bYEAAAAAAD/V06oWLYEWMan0gfgAAAAAAD/VkepUQfdQsW93AXuAAAAAAD/TEyyVAXvOMnG1RDfAAAAAAD/NU7JVxDfN17IeArrAAAAAAD/SN+36AroPWTCcgjvAAAAAAD/Ud+u6AjxQs2947wEAAAAAAD/RUu6WrwEIcje1hzdAAAAAAD/F0/oVhzhMsjM1hzdAAAAAAD/S060VxzfasWV0wXcAAAAAAD/QUe+UAXfZMWb0wncAAAAAAD/Q0e8UQncbcqS1Qb+AAAAAAD/PEvDVQb9TsWx0wntAAAAAAD/NUfKUAnwSmW1cQXhAAAAAAD/NdzK6wXiQGS+cpsDAAAAAAD/Rt+56JwDY8mc1aMEAAAAAAD/SUu2VaMELcjS1hHvAAAAAAD/QE6/VxHtLcjR1h3fAAAAAAD/Rky5VB3hMMnP1QrrAAAAAAD/GEznVArsL8nP1RzbAAAAAAD/TkuxVR3YJWTZcgztAAAAAAD/G9/k6AzuMcjO1gncAAAAAAD/Pk7BVwrgMMLP3DIBAAAAAAD/MU7OVzIBP8W/6w7tAAAAAAD/Ok7FVw7uAAAAAAD/AAAAAAD/AAAAAAD/WMin1gXeAAAAAAD/S0u0VQXeOtHF3xrvAAAAAAD/SU62VxnyWsml1RrbAAAAAAD/XE6jVxrZGmTlchTcAAAAAAD/U9+s6BTcJNHb3xf8AAAAAAD/F07oWBf7NcHK1wjeAAAAAAD/REe7UAjcLMnS1QzvAAAAAAD/QEy/VAzxU8ms1bwDAAAAAAD/WUymVLwDAAAAAAD/AAAAAAD/AAAAAAD/R8G41wnuAAAAAAD/Mk7NVgnvTWSycg/uAAAAAAD/Vd+q6Q/uO8jE1g39AAAAAAD/Q0y8VA39HcXi0xfpAAAAAAD/O0fEUBfsPsjB1g/fAAAAAAD/SE63WA/gL2TQcij2AAAAAAD/R9+46Cj2OMnH1asEAAAAAAD/Rky5VKsEKGXXcZ4EAAAAAAD/Td+y6J0EMcLO3BnvAAAAAAD/VEyrVBnwH8Hg2QnpAAAAAAD/MUfNUArqLmTRchLpAAAAAAD/Tt+x6BLpLXPSgh38AAAAAAD/H1XgXx38W2SkciLfAAAAAAD/QN+/6CHgMW3NiBf8AAAAAAD/RlW5Xhf8PmDBdi3/AAAAAAD/M9zL6y3+Usmt1RHwAAAAAAD/R0y4VBHxQ8m81XEEAAAAAAD/TkyxVHEEJsXZ04cEAAAAAAD/S0e0UYcET2WwcQ/bAAAAAAD/Md/O6Q/bQci+1iLpAAAAAAD/Vk6pVyLoAAAAAAD/AAAAAAD/AAAAAAD/OdLF3gzwAAAAAAD/Q068VwzwI3TcgrsEAAAAAAD/VVaqXrkEVWWpcRHdAAAAAAD/Vd+q6BDfUcmu1RDlAAAAAAD/TkyxVBDjGL/n2LEEAAAAAAD/Rke4ULEEJ83X5hf8AAAAAAD/NU7KVxf8AAAAAAD/AAAAAAD/AAAAAAD/H9Hg3xb9AAAAAAD/OU7GVxb9MsjM1rcEAAAAAAD/U0ysVLcEMcnO1RXxAAAAAAD/KEzXVBXyJsXZ0w7uAAAAAAD/PkfBUQ7uAAAAAAD/AAAAAAD/AAAAAAD/Ps3B5h3pAAAAAAD/GE7nVx3kTmSxcif3AAAAAAD/Ot/F6Cf4T3WvgRfoAAAAAAD/UVWuXxfnAAAAAAD/AAAAAAD/AAAAAAD/GnPlggz9AAAAAAD/VlWpXgz9OHXHgcAEAAAAAAD/TlWxXsEELL7S45IEAAAAAAD/K0vUVZIEM2TLcpYDAAAAAAD/Wd+m6JUEYmWdcQ7tAAAAAAD/Q9+86A7wMGXPccAEAAAAAAD/Ut+t6MAEAAAAAAD/AAAAAAD/AAAAAAD/G17kd4IDAAAAAAD/Ut+s6IIDMmTNcgfvAAAAAAD/Sd+26AbyHmXhcQ7+AAAAAAD/H9/g6A7+LdHS3xfoAAAAAAD/SU62WBfpGl7leM4DAAAAAAD/R9+36M0DOlnFfRjrAAAAAAD/Mt/N6BjrP2XAcboDAAAAAAD/WN+n6boDLsnR1Q/sAAAAAAD/HEzjVA/tOWDGdq0DAAAAAAD/UN+v6K4DKGTXchn9AAAAAAD/RN+66Rn9OMTH3RfpAAAAAAD/XE6iWBfnNdLK3hjrAAAAAAD/X06gVxjrMMjP1sYDAAAAAAD/IUzeVMcDUnWsgQXfAAAAAAD/UFWvXgXhKsXU0xDoAAAAAAD/PEfDUBDsOMXH0wv8AAAAAAD/O0fEUAv9MGTPcg7rAAAAAAD/Q9+86A7rUGSvcnsEAAAAAAD/QN+/6HsEMsjN1gXtAAAAAAD/MEvOVQXuVWWqcR78AAAAAAD/Ud+t6B38VmSpchXbAAAAAAD/Tt+x6BXbK2TUcg3qAAAAAAD/Ld/S6A3qINHf36oDAAAAAAD/W06kV6sDG77k2bEEAAAAAAD/QUe9ULEEPmTBchvfAAAAAAD/KN/X6BvhVciq1iz2AAAAAAD/WU6mVyz1HGTjchH9AAAAAAD/Pd/C6BH+XdGi3xXhAAAAAAD/QU6+VxbgKL7X4xLhAAAAAAD/S060VxLiJ8HY1wrtAAAAAAD/PkfBUArtL9HQ35ICAAAAAAD/Sk60V5ECQ8i81skCAAAAAAD/JE7bWMkCJ2TYcoIEAAAAAAD/St+16IIERWS6cpoDAAAAAAD/Id/e6JoDKGDXeAj+AAAAAAD/Gd/l6Aj+Wcim1hvfAAAAAAD/SUu2VRrfJ8XY0xLfAAAAAAD/S0e0UBLgWMin1gfvAAAAAAD/S0y0VAbwGtHl3wT+AAAAAAD/W06kVwT+JGTbcin2AAAAAAD/N9/I6Cn4RmC5eCjqAAAAAAD/Td+y6CjqI2XccaMDAAAAAAD/Pd/B6KMDIMje1g/gAAAAAAD/SUy1VA/iL2TQcrMCAAAAAAD/Tt+x6LICNMHK2cQEAAAAAAD/QUe+UMQEJMjb1g7fAAAAAAD/Gk/lVg7iKMjX1hX9AAAAAAD/VUyqVBX9Vcmp1X0EAAAAAAD/R064V30EG2XkcgTtAAAAAAD/Gt/l6ATuAAAAAAD/AAAAAAD/AAAAAAD/QGS/chftAAAAAAD/Od/G6BfuW8ik1iXqAAAAAAD/IE7fVyTrZ2WYcQXdAAAAAAD/Vd+q6AXdMNHP3w3gAAAAAAD/Ok7FWA3gRcK63c0EAAAAAAD/TkywVM4EN8XI05kEAAAAAAD/TE2zV5oDRHO7gg/8AAAAAAD/QlW9Xg/9OdLG3qADAAAAAAD/Qk69V6ADQnO9gngEAAAAAAD/LlXRX3gEadKW3g/bAAAAAAD/Qk69Vw/bJMna1QrbAAAAAAD/OkzFVArZNcjK1r0DAAAAAAD/TkyxVL0DAAAAAAD/AAAAAAD/AAAAAAD/LMLS3Cn8AAAAAAD/SE63Vyn8S2W0ca8EAAAAAAD/QN+/6K4EG8jk1pcDAAAAAAD/U0ysVJYDQ8u85Qz9AAAAAAD/ME7OWAz9MdLN3iLcAAAAAAD/Kk7VVyLcLMLT3AX9AAAAAAD/VE6rVwX+AAAAAAD/AAAAAAD/AAAAAAD/YmScchXgAAAAAAD/Pt/A6BXiOmXEcQvwAAAAAAD/Q9+86AvwAAAAAAD/AAAAAAD/AAAAAAD/G2TkcqAEAAAAAAD/P9/A6KADUMmu1Qn+AAAAAAD/Q0y8VAn+ONHH36YEAAAAAAD/UE6vV6YEL8XQ0w/9AAAAAAD/NUfKUBD9Rsm51RLqAAAAAAD/Ok7FVxLmOnXFgaYDAAAAAAD/UlWtXqQDL8jQ1okEAAAAAAD/XE6jV4kDX9Gg3yPqAAAAAAD/GE/mVyPtGtHk3xfrAAAAAAD/UE6vVxftUNGv3xLoAAAAAAD/PU7CVxLoQcG91x/8AAAAAAD/Gk7kVh/8NcnK1YcEAAAAAAD/QEy/VIcEJMna1RruAAAAAAD/VU6qVxrvKMjX1gjfAAAAAAD/PUvCVQjfPcnC1cQDAAAAAAD/T0ywVMQDPWXCcRz8AAAAAAD/Kd/W6Bz8GG7niKUDAAAAAAD/UlWsXqcDMXXNgQbuAAAAAAD/VVWqXgbvWWWmcQ/wAAAAAAD/Vd+q6A/tXcii1hzrAAAAAAD/QUy+VBzpIHXfgQ7hAAAAAAD/VVaqXg7gbMmT1QTvAAAAAAD/UUyuVATxYdGe3yPdAAAAAAD/Sk60VyPaV9Go3w3sAAAAAAD/Pk7BVw3rVnWpgbAEAAAAAAD/RlW5X7AENcbK0hbaAAAAAAD/VEerUBbbNV7KeBfwAAAAAAD/QN+/6BfyMGXPcRHsAAAAAAD/V9+o6BHpAAAAAAD/AAAAAAD/AAAAAAD/AAAAAAD/AAAAAAD/AAAAAAD/LdHS3xnsAAAAAAD/S060VxnuQWS9cgjtAAAAAAD/TN+z6AjxVdGp37gEAAAAAAD/RE67V7gEN3PIghLmAAAAAAD/VVWqXhLoNcnK1RfvAAAAAAD/O0vEVRfvIsjd1hDqAAAAAAD/SUu2VRDoP8jA1s4EAAAAAAD/SUu2Vc0EL8vP5QXsAAAAAAD/M07MVwXsRb662RPgAAAAAAD/QEe+UBPjLcjS1gvbAAAAAAD/T0ywVAvcJMTa2gbhAAAAAAD/SEy3VAbgK8LU3MQDAAAAAAD/VUyqVMQDNcXJ0xvaAAAAAAD/VU6qVhzbR8W40xrvAAAAAAD/Yk6dVhvxaMaX0Q/gAAAAAAD/U06sVg/fUsat0hPwAAAAAAD/PUfCUBPwMMXO0w7tAAAAAAD/H0fgUA/wKV7WeBv+AAAAAAD/ON/H6Rv+KMLX3AbeAAAAAAD/QE6+VwbeAAAAAAD/AAAAAAD/AAAAAAD/QL++2RD8AAAAAAD/Ske0UBD8PsjA1g/pAAAAAAD/O0vEVQ/oUsWs0wffAAAAAAD/L0fQUAfgS8W00w39AAAAAAD/QE6/Vg39Pb7C2aEEAAAAAAD/PEfDUKEEVcaq0g3wAAAAAAD/GEfnUA3vInXdgRjcAAAAAAD/UlWsXhjdPW3CiAvmAAAAAAD/PFXDXgvpRb662QTfAAAAAAD/VU6qVgTgZ8mY1RLqAAAAAAD/Qk69WBLoPdLB3hLtAAAAAAD/L07QVxLsJcXa0w3aAAAAAAD/O0fEUA3aAAAAAAD/AAAAAAD/AAAAAAD/AAAAAAD/AAAAAAD/AAAAAAD/QsW93LwEAAAAAAD/Sk60WL4E');
+  const index=18*(side>0?fore:470+rear);
+  const field=k=>new THREE.Vector3(...[0,6,12].map(j=>foldedLetters.charCodeAt(index+j+k)/255));
+  const plain=field(4),printed=field(5);
+  const span=printed.sub(plain);
+  return [field(0),field(1),field(2),field(3),plain,new THREE.Vector3(1,1,1).divide(span)];
+}
+
+const inkFields=`
+  uniform vec3 panelLeft, panelBase, panelRight, panelTop, panelPaper, panelRange;
+  float typeCoverage(vec2 at,float lightness) {
+    vec3 u=min(at.x-panelLeft,panelRight-at.x);
+    vec3 v=min(at.y-panelBase,panelTop-at.y);
+    vec3 zone=smoothstep(vec3(0.),vec3(.0035),min(u,v));
+    vec3 marks=smoothstep(vec3(.085),vec3(.875),(lightness-panelPaper)*panelRange);
+    return dot(zone*marks,vec3(1.,.62,.82));
+  }
+`;
+
 // Lighting at the hinge and inside the joint depends on physical overhang.
 // Ink and the case stock have different roughness. Metallic glints are confined
 // to the warm, contrasting tooling on sewn bindings, never the recovered art.
-export function enrich(mat,{spine=false,near=false,held=null,side=0}={}){
+export function enrich(mat,{spine=false,near=false,held=null,side=0,plate=false}={}){
   const parent=mat.onBeforeCompile,baseKey=mat.customProgramCacheKey();
-  const kind=held?'hand':near?'near':'room';
-  if(near){mat.bumpMap=rowGrain();mat.bumpScale=.00032;}
-  const close=!!(near||held);
+  const kind=held?'hand':near?'near':plate?'plate':'room';
+  const type=held&&!spine&&plateType(held,side);
+  const ornament=held&&!spine&&!type&&side<0&&held.print.rear>=0;
+  if(near||plate){mat.bumpMap=rowGrain();mat.bumpScale=.00032;}
+  const close=!!(near||held||plate);
   const tooled=spine||!!(held&&(side>0?held.print.fore:held.print.rear)>=0);
   // Only close surfaces use the anisotropic branch of Three's GGX model.
   // The existing map, material and direct lights still render in one pass.
@@ -212,7 +240,12 @@ export function enrich(mat,{spine=false,near=false,held=null,side=0}={}){
       #endif
     `);
     shader.fragmentShader=vary+'uniform float pressDusk;\n'+shader.fragmentShader;
-    if(near){
+    if(type){
+      for(const [j,label] of ['Left','Base','Right','Top','Paper','Range'].entries())
+        shader.uniforms['panel'+label]={value:type[j]};
+      shader.fragmentShader=inkFields+shader.fragmentShader;
+    }
+    if(near||plate){
       const packed=THREE.ShaderChunk.bumpmap_pars_fragment.replace(
         /(texture2D\(\s*bumpMap[^)]*\))\.x/g,'$1[int(floor(vBindingSize.x+.5))]');
       shader.fragmentShader=shader.fragmentShader.replace('#include <bumpmap_pars_fragment>',packed);
@@ -220,12 +253,20 @@ export function enrich(mat,{spine=false,near=false,held=null,side=0}={}){
     shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`#include <map_fragment>
       float coverKind=vBindingSize.x;
       float bindingSide=vBindingSize.y;
+      ${close?`
+        vec3 pressPigment=diffuseColor.rgb;
+        float pressValue=dot(pressPigment,vec3(.2126,.7152,.0722));
+        float printReady=1.;
+        #ifdef USE_MAP
+          ${held&&!spine?'printReady=smoothstep(12.,280.,float(textureSize(map,0).y));':''}
+        #endif`:''}
       vec2 unrolled=vCaseUV;
       float nearHinge=bindingSide<0.?1.-unrolled.x:unrolled.x;
       vec2 caseEdges=min(unrolled,1.-unrolled);
       ${held&&!spine?`
         vec2 printEdge=(.5-abs(vMapUv-.5))*vBindingSize.zw;
         float plateCut=min(printEdge.x,printEdge.y);
+        printReady*=smoothstep(.0,.00068,plateCut);
         float feather=clamp(.52*fwidth(plateCut),.000024,.00048);
         diffuseColor.rgb=mix(vBindingDye,diffuseColor.rgb,smoothstep(-feather,feather,plateCut));`:''}
       ${!held&&!spine?`
@@ -279,22 +320,39 @@ export function enrich(mat,{spine=false,near=false,held=null,side=0}={}){
     // Install after that decision so the relief always uses the final roughness.
     shader.fragmentShader=shader.fragmentShader.replace('#include <metalnessmap_fragment>',`
       ${close?`
-        // Fade pressed relief and directional polish where the print is
-        // smaller than a pixel. All dimensions below are in metres.
-        vec2 pressMetres=vCaseUV*vec2(vBindingSize.z,abs(vBindingSize.w));
+        // The deposited film follows the existing pigment. A supplied image
+        // gets only a shallow ink film and dielectric reflection. A registered
+        // type area on an illustrated board can be stamped into sewn stock.
+        float dieWeight=${type?'min(1.,typeCoverage(unrolled,pressValue))*printReady':spine||ornament?'ink':'0.'};
+        float dyeLayer=(1.-sqrt(clamp(pressValue,0.,1.)))*${spine||ornament?'0.':'printReady'};
+        float sewn=step(1.5,coverKind);
+        foil*=dieWeight;
+        ${type?`foil=dieWeight*sewn*smoothstep(.08,.37,pressPigment.r-pressPigment.b)
+          *smoothstep(.09,.33,pressPigment.g);`:spine||ornament?'':'foil=0.;'}
+        // Fade below resolvable print scale. Metres follow the trim, not the
+        // image size, containing atlas or a particular inspection camera.
+        vec2 pressMetres=vCaseUV*abs(vBindingSize.zw);
         vec2 pressStep=vec2(length(dFdx(pressMetres)),length(dFdy(pressMetres)));
         float pixelSpan=max(pressStep.x,pressStep.y);
         float pressDetail=1.-smoothstep(.00043,.00182,pixelSpan);
         float jacket=1.-step(.5,coverKind);
         float linen=1.-step(.5,abs(coverKind-2.));
-        float printed=${tooled?'ink':'0.'};
-        float sealed=${tooled?'jacket':'step(.5,bindingSide)*(.34+.66*jacket)'};
-        // Match the pale lettering of the distant strip at the instant
-        // the resolved jacket replaces it, before applying fine relief.
+        float sealed=${spine||type||ornament?'jacket':'step(.5,bindingSide)*(.34+.66*jacket)'};
         ${near?'roughnessFactor-=.12*smoothstep(.40,.82,dot(diffuseColor.rgb,vec3(.213,.715,.072)));':''}
-        float polish=.077*sealed+.026*printed+.093*foil;
-        roughnessFactor=clamp(roughnessFactor-.062*ink-.21*foil+.085*joint-polish*pressDetail,
-          mix(.36,.315,foil),.96);
+        float smoothStock=coverKind<.5?.443:coverKind<1.5?.60:coverKind<2.5?.695:.475;
+        // The fingers burnish the fore-edge and the rolled spine. Let the
+        // scuff die away on the flat board, preserving the illustrated trim.
+        vec2 trimM=caseEdges*abs(vBindingSize.zw);
+        float lipM=${spine?'min(trimM.x,trimM.y)':'min((1.-nearHinge)*vBindingSize.z,trimM.y)'};
+        float burnish=(1.-smoothstep(.00028,.00265,abs(lipM)))*(.026+.014*sewn);
+        float finish43=clamp(smoothStock-.021*dyeLayer-(.068+.064*sewn)*dieWeight
+          -.092*foil+.055*joint-burnish,.322,.915);
+        float base43=clamp(roughnessFactor-.062*ink-.21*foil+.085*joint,.32,.96);
+        roughnessFactor=mix(base43,finish43,pressDetail);
+        // Thin films sit slightly proud on paper. The stamping die presses
+        // into cloth or leather. Retained photographs never become tooling.
+        float printDepth=coverKind<.5?.000009:coverKind<1.5?.0000065:coverKind<2.5?-.000036:-.000047;
+        float inkZ=printDepth*dieWeight+.000004*dyeLayer;
       `:'roughnessFactor=clamp(roughnessFactor-.062*ink-.21*foil+.085*joint,.305,.96);'}
       #include <metalnessmap_fragment>
       metalnessFactor=max(metalnessFactor,.38*foil);
@@ -307,9 +365,9 @@ export function enrich(mat,{spine=false,near=false,held=null,side=0}={}){
           // on the slope at grazing angles and at the edges of fine letters.
           float clothDetail=1.-smoothstep(.00019,.00065,pixelSpan);
           vec2 raised=dHdxy_fwd()*(.144+.113*linen-.052*sealed)*clothDetail;
-          vec2 impression=vec2(dFdx(printed),dFdy(printed))*(.000013+.000016*foil);
-          vec2 slope=(raised-impression)*pressDetail/max(pressStep,vec2(.00019));
-          slope*=inversesqrt(1.+138.*dot(slope,slope));
+          vec2 impression=vec2(dFdx(inkZ),dFdy(inkZ));
+          vec2 slope=(raised+impression)*pressDetail/max(pressStep,vec2(.00019));
+          slope*=inversesqrt(1.+82.*dot(slope,slope));
           normal=perturbNormalArb(-vViewPosition,normal,slope,faceDirection);
         #else
           #include <normal_fragment_maps>
@@ -329,7 +387,7 @@ export function enrich(mat,{spine=false,near=false,held=null,side=0}={}){
         #endif`);
     }
   };
-  mat.customProgramCacheKey=()=>baseKey+'-bindery33-'+kind+(spine?'-spine':tooled?'-stamp':'-wrap');
+  mat.customProgramCacheKey=()=>baseKey+'-bindery43-'+kind+(spine?'-spine':type?'-type':ornament?'-ornament':tooled?'-stamp':'-wrap');
   return held?handLight(mat,true,held.frame):shelfLight(mat,true);
 }
 
