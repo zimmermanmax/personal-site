@@ -36,6 +36,16 @@ const flip=new THREE.Quaternion().setFromAxisAngle(up,Math.PI);
 const loader=new THREE.TextureLoader();
 const baseline=new THREE.Matrix4();
 
+function rowMaterial(texture,marked){
+  const material=new THREE.MeshStandardMaterial({map:texture,vertexColors:true,roughness:.64});
+  material.onBeforeCompile=shader=>{
+    shader.fragmentShader=shader.fragmentShader.replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
+      roughnessFactor=coverKind<.5?.60:coverKind<1.5?.72:coverKind<2.5?.83:.555;`);
+  };
+  material.customProgramCacheKey=()=> 'close-spine';
+  enrich(material,{spine:true,near:true,marked});
+  return material;
+}
 function printRow(run,texture){
   const marked=nearMarks56(texture,run);
   const p=[],n=[],uv=[],local=[],color=[],indices=[],cases=[],dye=[],shadow=[];
@@ -66,13 +76,7 @@ function printRow(run,texture){
   ])geometry.setAttribute(k,new THREE.Float32BufferAttribute(values,size));
   stampLight(geometry,ranges);
   geometry.setIndex(indices);geometry.computeBoundingSphere();
-  const material=new THREE.MeshStandardMaterial({map:texture,vertexColors:true,roughness:.64});
-  material.onBeforeCompile=shader=>{
-    shader.fragmentShader=shader.fragmentShader.replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
-      roughnessFactor=coverKind<.5?.60:coverKind<1.5?.72:coverKind<2.5?.83:.555;`);
-  };
-  material.customProgramCacheKey=()=> 'close-spine';
-  enrich(material,{spine:true,near:true,marked});
+  const material=rowMaterial(texture,marked);
   const mesh=new THREE.Mesh(geometry,material);
   mesh.receiveShadow=true;mesh.name='Close bindings | '+run[0].shelfId;
   mesh.matrixAutoUpdate=false;
@@ -107,6 +111,27 @@ export function nearPress(scene,shelves,spines,compact){
   const eye=new THREE.Vector3(),forward=new THREE.Vector3(),previous=new THREE.Vector3(Infinity,0,0),direction=new THREE.Vector3();
   const surface=new THREE.Vector3(),axis=new THREE.Vector3(),view=new THREE.Vector3();
   const doors=new Set(),inflight=new Set();
+  // Spines do not move relative to their shelf. Cache their centres and
+  // outward axes once, then test a whole run before scoring its copies.
+  // Include the exposed end jacket and the widest retention radius.
+  const rows=[];
+  for(const [key,run] of shelves){
+    const first=run[0],bounds=new THREE.Box3();
+    const spines=run.map(s=>{
+      const point=new THREE.Vector3(0,0,-s.depth*.5).applyQuaternion(s.pose);
+      const normal=point.clone().normalize();
+      point.x+=s.p[0];point.y+=s.p[1];point.z+=s.p[2];
+      bounds.expandByPoint(point);
+      return {s,point,normal};
+    });
+    const jacket=closePlates[key]?.[0]===first.bookId;
+    if(jacket){
+      axis.set(-1,0,0).applyQuaternion(first.pose);
+      bounds.expandByPoint(surface.fromArray(first.p).addScaledVector(axis,.5*first.width));
+    }
+    const reach=Math.max(room*Math.sqrt(1.29),jacket?(compact?1.38:1.46)*1.06:0);
+    rows.push({key,first,spines,bounds:bounds.expandByScalar(reach+.001),moving:false});
+  }
   let wanted=[],held=null,dead=false,dirty=true;
   function cover(run,close){
     for(const s of run)sign.setX(s.index,(close?-1:1)*Math.abs(sign.getX(s.index)));
@@ -148,15 +173,15 @@ export function nearPress(scene,shelves,spines,compact){
     if(!dirty&&eye.distanceToSquared(previous)<.0016&&direction.dot(forward)>.997)return;
     previous.copy(eye);direction.copy(forward);dirty=false;
     const choices=[];
-    for(const [key,run] of shelves){
+    for(const row of rows){
+      if(!row.moving&&!row.bounds.containsPoint(eye))continue;
+      const {key,first}=row;
       if(failed.has(key))continue;
       let best=Infinity;
-      for(const s of run){
+      for(const {s,point,normal} of row.spines){
         if(held===s.index)continue;
-        surface.set(0,0,-s.depth*.5).applyQuaternion(s.pose);
-        axis.copy(surface).normalize();
-        surface.x+=s.p[0];surface.y+=s.p[1];surface.z+=s.p[2];
-        if(doors.has(s.bookId)){surface.applyMatrix4(doorDelta);axis.transformDirection(doorDelta);}
+        surface.copy(point);axis.copy(normal);
+        if(row.moving&&doors.has(s.bookId)){surface.applyMatrix4(doorDelta);axis.transformDirection(doorDelta);}
         view.subVectors(surface,eye);
         const d=view.lengthSq();
         if(d>room*room*(active.has(key)?1.29:1)||view.dot(axis)>.012)continue;
@@ -167,7 +192,6 @@ export function nearPress(scene,shelves,spines,compact){
       // At the end of a run a jacket can face the reader almost
       // directly, even though a neighbouring spine is nearer. Score
       // its projected centre within the same two or three row budget.
-      const first=run[0];
       if(closePlates[key]?.[0]===first.bookId && first.index!==held &&
          !globalThis.navigator?.connection?.saveData){
         axis.set(-1,0,0).applyQuaternion(first.pose);
@@ -190,9 +214,27 @@ export function nearPress(scene,shelves,spines,compact){
     }
     load();
   }
+  // Keep a program reference when the last close row leaves the
+  // view. Preparing needs no network requests or full jacket sheets.
+  const finishes=[];
   return {updateView,
+    prepare(renderer,scene,camera){
+      if(dead||finishes.length)return;
+      const geometry=new THREE.BufferGeometry();
+      const pending=[];
+      for(const marked of [false,true]){
+        const texture=new THREE.Texture();
+        texture.colorSpace=THREE.SRGBColorSpace;
+        const material=rowMaterial(texture,marked);
+        finishes.push(material);
+        pending.push(renderer.compileAsync(new THREE.Mesh(geometry,material),camera,scene));
+      }
+      geometry.dispose();
+      return Promise.all(pending);
+    },
     move(delta,ids){
       doorDelta.copy(delta);doors.clear();for(const id of ids)doors.add(id);
+      for(const row of rows)row.moving=row.spines.some(({s})=>doors.has(s.bookId));
       for(const item of active.values())align(item);
       dirty=true;
     },
@@ -207,6 +249,8 @@ export function nearPress(scene,shelves,spines,compact){
       dead=true;wanted=[];
       for(const item of active.values()){cover(item.run,false);item.dispose();}
       active.clear();
+      for(const m of finishes){m.map.dispose();m.dispose();}
+      finishes.length=0;
     }
   };
 }

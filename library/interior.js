@@ -846,7 +846,10 @@ void main(){
  float footprint=max(length(dx),length(dy));float nearDetail=1.-smoothstep(.002,.022,footprint);
  float fine=(grain(floor(xy*1140.))-.5)*nearDetail;
  vec3 nudge=vec3(0.);
- if(k==13||k==14){
+ // The packed window and bottle batches are exclusively kinds 13 and
+ // 14. Give them the glass shader without the opaque surface code.
+ #if defined(WINDOW_PANE) || defined(CURVED_GLASS)
+ {
   float rim=pow(clamp(1.-abs(dot(V,N)),0.,1.),5.);
   vec3 r0=reflected(reflect(-V,N),k==13?.085:.139);
   float alpha=.053+.42*rim;
@@ -976,6 +979,7 @@ void main(){
   #include <colorspace_fragment>
   return;
  }
+ #else
  #ifdef GUARD45
   // A narrow powder-coated rail reflects a range of normals in one pixel.
   vec3 fdx45=dFdx(vN),fdy45=dFdy(vN);
@@ -1034,7 +1038,8 @@ void main(){
   if(k==5)col*=vec3(1.27,1.38,1.64);
  }else if(k>=15||k==11){
   vec4 originalTex=texture2D(original,vUV);
-  if(k==17&&originalTex.a<.4)discard;
+  // The only kind 17 print in room29 is an opaque RGB JPEG. No
+  // alpha cutout is needed in this pass, so covered pixels can skip it.
   col=originalTex.rgb;
   if(k==11)col*=mix(vec3(1.061,1.03,.914),vec3(.795,.811,.864),dusk);
   if(k>=18)col*=.904;
@@ -4102,6 +4107,7 @@ void main(){
  #endif
  #include <tonemapping_fragment>
  #include <colorspace_fragment>
+ #endif
 }`;
 // Arc length along the window-seat throw. Its long drop passes over a
 // 166 mm arm roll and a 50 mm turn onto the cushion. The existing stripe
@@ -4874,6 +4880,12 @@ export async function loadInterior(meta,manifest,rig,progress){
   const g=new THREE.BufferGeometry();
   for(const [name,attr]of Object.entries(specimen.attributes))g.setAttribute(name,attr);
   g.setIndex(new THREE.BufferAttribute(ids,1));
+  // Both pieces share one vertex array but have disjoint index sets.
+  // Cull against each piece's actual bounds, including after pickup.
+  const bounds=new THREE.Box3(),point=new THREE.Vector3();
+  for(const i of ids)bounds.expandByPoint(point.fromBufferAttribute(g.attributes.position,i));
+  g.boundingBox=bounds.expandByScalar(.002);
+  g.boundingSphere=bounds.getBoundingSphere(new THREE.Sphere());
   return g;
  }
  const pads=new THREE.Mesh(cut(indices.slice(saddleStart,saddleEnd)),material('body'));

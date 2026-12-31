@@ -37,6 +37,17 @@ const furniture=[
 // Native v18 gallery guards and rotated furniture bounds in Blender XY metres.
 const upstairsFurniture=[[4.77128,5.58872,1.92396,2.83604],[2.726013422012329,3.9857282638549805,1.1260133981704712,2.385728359222412],[3.721230983734131,4.463693141937256,2.1212310791015625,2.8636932373046875]];
 const guards=[[[0.46,1.85],[1.35,1.85]],[[1.35,1.85],[1.35,3.0]],[[1.35,3.0],[5.85,3.0]],[[5.85,3.0],[5.85,1.85]],[[5.85,1.85],[7.3,1.85]],[[8.57,1.85],[8.9,1.85]],[[7.3,2.98],[8.57,2.98]],[[8.57,1.85],[8.57,2.98]],[[7.3,1.85],[7.3,1.96]]];
+// Broad phase only. Reject points that cannot reach a guard or a
+// transformed door before testing the original segment and polygon shapes.
+function envelope(points,radius){
+  let l=Infinity,b=Infinity,r=-Infinity,t=-Infinity;
+  for(const [x,y] of points){
+    l=Math.min(l,x);b=Math.min(b,y);r=Math.max(r,x);t=Math.max(t,y);
+  }
+  return [l-radius,r+radius,b-radius,t+radius];
+}
+function near(x,y,b){return x>=b[0]&&x<=b[1]&&y>=b[2]&&y<=b[3];}
+const guardBounds=guards.map(g=>envelope(g,RADIUS+.02));
 const dynamicBoxes=[
   ['SecretDoor_v11_Root',[-.0275,.4225,3.2],[.3875,1.7075,5.8875]],
   ['FoyerDoor_v11_Root',[4.425,-2.983,.04],[5.425,-2.717,2.48]],
@@ -61,7 +72,8 @@ function transformCorner(x,y,z,e){return [e[0]*x+e[4]*z-e[8]*y+e[12],-(e[2]*x+e[
 export function refreshMechanisms(){
   dynamics=motion?dynamicBoxes.map(([name,lo,hi])=>{
     const e=motion.delta(name).elements;
-    return {name,lo:lo[2],hi:hi[2],points:[[lo[0],lo[1]],[hi[0],lo[1]],[hi[0],hi[1]],[lo[0],hi[1]]].map(([x,y])=>transformCorner(x,y,lo[2],e))};
+    const points=[[lo[0],lo[1]],[hi[0],lo[1]],[hi[0],hi[1]],[lo[0],hi[1]]].map(([x,y])=>transformCorner(x,y,lo[2],e));
+    return {name,lo:lo[2],hi:hi[2],points,bounds:envelope(points,RADIUS)};
   }):[];
 }
 export function configureNavigation(mechanisms,surfaces){
@@ -118,8 +130,8 @@ export function stairHeight(x,y){
   if(r<.42||r>1.03||a>Math.PI*5/3)return null;
   return Math.min(18,Math.floor(a/(Math.PI*5/3/18))+1)*3.2/18;
 }
-function dynamicBlocked(x,y,z){return dynamics.some(o=>z<o.hi&&z+BODY>o.lo&&discTouchesPolygon(x,y,o.points));}
-function guardBlocked(x,y,z){return z+BODY>3.2&&z<4.3&&guards.some(([a,b])=>distanceToSegment(x,y,a,b)<RADIUS+.02);}
+function dynamicBlocked(x,y,z){return dynamics.some(o=>z<o.hi&&z+BODY>o.lo&&near(x,y,o.bounds)&&discTouchesPolygon(x,y,o.points));}
+function guardBlocked(x,y,z){return z+BODY>3.2&&z<4.3&&guards.some((g,i)=>near(x,y,guardBounds[i])&&distanceToSegment(x,y,g[0],g[1])<RADIUS+.02);}
 function outsideHeight(x,y){
   let z=outdoor(x,y);
   if(z===null){ // Bridge only the narrow joints between the physical paving slabs.
@@ -204,6 +216,18 @@ export function walkRoute(from,to){
   }
   if(!validStandpoint(from)||!validStandpoint(to))return null;
   if(reach(from,to))return [to];
+  // Through the open front door the indoor route starts at the threshold.
+  // Try the clear approach first, keeping all height and obstruction tests.
+  // From the side, try turning on the porch, then fall back to full search.
+  if(from.y< -3.15&&to.y>.32&&to.z<.3){
+    const threshold={x:4.88,y:.46,z:0};
+    const porch={x:4.92,y:-4.5,z:floorAt(4.92,-4.5,0)};
+    const direct=reach(from,threshold);
+    if(direct||(porch.z!==null&&reach(from,porch)&&reach(porch,threshold))){
+      const inside=walkRoute(threshold,to);
+      if(inside)return direct?[threshold,...inside]:[porch,threshold,...inside];
+    }
+  }
   const q=[],seen=new Set();
   function weight(v){return dist(v,to)+Math.abs(v.z-to.z)*2+v.cost;}
   function push(v){

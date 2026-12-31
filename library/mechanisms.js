@@ -77,7 +77,7 @@ export function createMechanisms(room, manifest, nativeMotion, reducedMotion = f
     delta(name, result = worldDelta) {
       const group = groups.get(name);
       if (!group) throw new Error(`Unknown moving book owner: ${name}`);
-      room.updateMatrixWorld(true);
+      group.node.updateWorldMatrix(true,false);
       return result.multiplyMatrices(group.node.matrixWorld, group.inverseRestWorld);
     },
     update(dt, canAdvance = () => true) {
@@ -129,10 +129,17 @@ export function attachMovingBooks(bookSet, manifest, mechanism) {
   }
   const originalSelect = bookSet.select.bind(bookSet);
   bookSet.select = index => {originalSelect(index); highlight(index);};
+  // The foyer door and television do not carry any books. Keep the
+  // 93 bindings and their detailed jacket streams intact when the case
+  // has not moved, including while the reader is holding a copy.
+  const previousCase=new THREE.Matrix4();
+  let placed=false;
   function update() {
+    mechanism.delta('SecretDoor_v11_Root', delta);
+    if(placed&&previousCase.equals(delta))return;
+    previousCase.copy(delta);placed=true;
     const held=bookSet.held;
     if(held!=null)bookSet.hold(null);
-    mechanism.delta('SecretDoor_v11_Root', delta);
     channels.forEach(([mesh], channel) => {
       for (const entry of rest[channel]) mesh.setMatrixAt(entry.index, transformed.multiplyMatrices(delta, entry.value));
       mesh.instanceMatrix.needsUpdate = true;

@@ -140,6 +140,9 @@ function groveVisibility(exterior){
 // that are entirely outside the view, including their outermost bevels.
 export function createVisibility(room,exterior,books){
   const projection=new THREE.Matrix4(),view=new THREE.Frustum();
+  // The smaller runs use a slightly wider cone too, so a jittered
+  // walking or still exposure cannot see a newly trimmed edge.
+  const guarded=new THREE.Frustum(),wide=new THREE.Matrix4();
   const clusters=[];
   room.traverse(o=>{
     const ranges=o.userData.ranges;
@@ -147,36 +150,69 @@ export function createVisibility(room,exterior,books){
     // Refine the shipping bounds after the old sports display and
     // redundant rug layers have been retired. Keep the original index
     // order for raycasts and fold adjacent spans back into single draws.
-    const g=o.geometry,stride=3*384;
-    const idx=g.index.array,p=g.attributes.position.array,bounds=[];
-    for(let i=0;i<idx.length;i+=stride){
-      const end=Math.min(i+stride,idx.length);
+    // Keep the original 384-triangle blocks, reject eight at a time,
+    // and store small end runs as unpadded source floats (~2.4 MiB).
+    const g=o.geometry,stride=3*384,step=3*32;
+    const idx=g.index.array,p=g.attributes.position.array;
+    const blocks=[],clustersOfEight=[],edges=new Float32Array(Math.ceil(idx.length/step)*6);
+    const scratch=new THREE.Box3();
+    for(let i=0,k=0;i<idx.length;i+=step,k+=6){
+      const end=Math.min(i+step,idx.length);
       let x0=Infinity,y0=Infinity,z0=Infinity,x1=-Infinity,y1=-Infinity,z1=-Infinity;
       for(let j=i;j<end;j++){
-        const k=idx[j]*3;
-        if(k===0&&idx[j-j%3]===0&&idx[j-j%3+1]===0&&idx[j-j%3+2]===0)continue;
-        const x=p[k],y=p[k+1],z=p[k+2];
+        const v=idx[j]*3;
+        if(v===0&&idx[j-j%3]===0&&idx[j-j%3+1]===0&&idx[j-j%3+2]===0)continue;
+        const x=p[v],y=p[v+1],z=p[v+2];
         if(x<x0)x0=x;if(x>x1)x1=x;
         if(y<y0)y0=y;if(y>y1)y1=y;
         if(z<z0)z0=z;if(z>z1)z1=z;
       }
-      bounds.push(x0<=x1?box(x0,y0,z0,x1,y1,z1).expandByScalar(.014):null);
+      edges[k]=x0;edges[k+1]=y0;edges[k+2]=z0;
+      edges[k+3]=x1;edges[k+4]=y1;edges[k+5]=z1;
+      if(i%stride===0)blocks.push(new THREE.Box3());
+      if(i%(8*stride)===0)clustersOfEight.push(new THREE.Box3());
+      if(x0>x1)continue;
+      scratch.min.set(x0,y0,z0);scratch.max.set(x1,y1,z1);
+      scratch.expandByScalar(.014);
+      blocks[blocks.length-1].union(scratch);
+      clustersOfEight[clustersOfEight.length-1].union(scratch);
+    }
+    function touches(i){
+      const k=6*i;
+      if(edges[k]>edges[k+3])return false;
+      scratch.min.fromArray(edges,k);scratch.max.fromArray(edges,k+3);
+      return guarded.intersectsBox(scratch.expandByScalar(.014));
+    }
+    // Tighten only the ends of existing draws. Trim whole triangle
+    // runs beyond the padded frustum without increasing the group
+    // count, changing the source index, or touching pane captures.
+    function submit(first,last,bridge){
+      let a=first*(stride/step),b=Math.min((last+1)*(stride/step),edges.length/6);
+      if(bridge>1){
+        while(a<b&&!touches(a))a++;
+        while(a<b&&!touches(b-1))b--;
+      }
+      if(a<b)g.addGroup(a*step,Math.min(b*step,idx.length)-a*step,0);
     }
     o.material=[o.material];o.frustumCulled=false;
     clusters.push(bridge=>{
       let first=-1,last=-1;
       g.clearGroups();
-      for(let i=0;i<bounds.length;i++){
-        if(!bounds[i]||!view.intersectsBox(bounds[i]))continue;
-        if(first<0)first=i;
-        else if(i-last>bridge){
-          g.addGroup(first*stride,(last+1-first)*stride,0);
-          first=i;
+      for(let h=0;h<clustersOfEight.length;h++){
+        const parent=clustersOfEight[h];
+        if(parent.isEmpty()||!view.intersectsBox(parent))continue;
+        for(let i=h*8,end=Math.min(i+8,blocks.length);i<end;i++){
+          if(blocks[i].isEmpty()||!view.intersectsBox(blocks[i]))continue;
+          if(first<0)first=i;
+          else if(i-last>bridge){
+            submit(first,last,bridge);
+            first=i;
+          }
+          last=i;
         }
-        last=i;
       }
-      if(first>=0)g.addGroup(first*stride,Math.min((last+1)*stride,g.index.count)-first*stride,0);
-      o.visible=first>=0;
+      if(first>=0)submit(first,last,bridge);
+      o.visible=g.groups.length>0;
     });
   });
   // Draw opaque interior walls before the expensive foliage and water.
@@ -194,6 +230,11 @@ export function createVisibility(room,exterior,books){
     // Save driver calls by bridging at most four short gaps. Preserve
     // the exact original submission ranges for reflection captures.
     const bridge=camera.userData.pane?1:5;
+    if(bridge>1){
+      const e=wide.copy(projection).elements;
+      for(let i=0;i<16;i+=4){e[i]/=1.012;e[i+1]/=1.012;}
+      guarded.setFromProjectionMatrix(wide);
+    }
     for(const crop of clusters)crop(bridge);
     const p=camera.position;
     exterior.visible=p.z>-.25||p.x<.24||p.x>8.78||p.z< -8.14||apertures.some(b=>view.intersectsBox(b));

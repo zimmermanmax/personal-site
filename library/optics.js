@@ -15,7 +15,12 @@ varying vec2 at;
 void main(){at=position.xy*.5+.5-exposureShift;gl_Position=vec4(position.xy,0.,1.);}`;
 const cameraSpace=`
 varying vec2 at;
-uniform vec2 px,plane,lens,shift,quality;
+uniform vec2 px,plane,lens,shift;
+#ifdef HANDHELD
+ const vec2 quality=vec2(0.,1.);
+#else
+ uniform vec2 quality;
+#endif
 uniform sampler2D depthMap;
 vec2 centre(vec2 u){return min((floor(u/px+.0002)+.5)*px,1.-.5*px);}
 float distanceAt(vec2 u){
@@ -24,13 +29,11 @@ float distanceAt(vec2 u){
 }
 vec3 point(vec2 u){return vec3((2.*u-1.+shift)*lens,-1.)*distanceAt(u);}
 `;
-const contact=cameraSpace+`
+const contactKernel=`
 vec3 closest(vec3 a,vec3 b){return abs(a.z)<abs(b.z)?a:b;}
-void main(){
- vec2 p=centre(at);
- vec3 c=point(p);
+vec4 shadeContact(vec2 p,vec3 c){
  float z=-c.z;
- if(z>13.){gl_FragColor=vec4(1.,z,0.,1.);return;}
+ if(z>13.)return vec4(1.,z,0.,1.);
  // Choose the same side of a depth break for each tangent. This keeps a
  // dark outline from appearing on foreground spines and window bars.
  vec3 dx=closest(point(p+vec2(px.x,0.))-c,c-point(p-vec2(px.x,0.)));
@@ -55,8 +58,10 @@ void main(){
   d=mat2(-.73737,.67549,-.67549,-.73737)*d;
  }
  float visibility=exp(-shade*(3.04/float(taps))*(1.-smoothstep(7.,13.,z)));
- gl_FragColor=vec4(visibility,z,0.,1.);
+ return vec4(visibility,z,0.,1.);
 }`;
+const contact=cameraSpace+contactKernel+`
+void main(){vec2 p=centre(at);gl_FragColor=shadeContact(p,point(p));}`;
 const glare=`
 varying vec2 at;
 uniform vec2 px;
@@ -124,7 +129,7 @@ vec2 polish(vec3 w,float z){
 // Each half-resolution sample traces a subcone. The ray handles
 // occlusion. Its footprint on the reflecting object determines the
 // linear radiance filter before glare, exposure and tone mapping.
-const reflection=cameraSpace+surfaces+`
+const reflectionKernel=`
 uniform sampler2D lightMap;
 float sceneZ(vec2 u){
  float d=textureLod(depthMap,u,0.).r;
@@ -138,9 +143,7 @@ float separation(vec2 u,float rz,vec3 up,vec3 p){
  if(dot(up,unproject(q,z)-p)<.00056+.00012*z)return -1.;
  return rz-z;
 }
-vec4 traceReflection(){
- vec2 uv=centre(at);
- float z=sceneZ(uv);
+vec4 traceReflection(vec2 uv,float z){
  if(z>11.)return vec4(0.);
  vec3 p=unproject(uv,z),w=eye+axes*p;
  vec2 finish=polish(w,z);
@@ -286,8 +289,21 @@ vec4 traceReflection(){
  }
  float fresnel=.039+.174*pow(1.-clamp(facing,0.,1.),3.5);
  return vec4(incoming,1.)*(trust*fresnel*finish.x);
-}
-void main(){gl_FragColor=traceReflection();}`;
+}`;
+const reflection=cameraSpace+surfaces+reflectionKernel+`
+void main(){vec2 uv=centre(at);gl_FragColor=traceReflection(uv,sceneZ(uv));}`;
+// On phones both fields use the same pixel centres, unmipped depth and
+// fixed tap counts. Write the original RG16F and RGBA16F results together
+// so the tile needs one draw and one centre depth read for both fields.
+const handheld='#define HANDHELD\n';
+const pairedFields=handheld+cameraSpace+surfaces+contactKernel+reflectionKernel+`
+layout(location=1) out highp vec4 reflectedLight;
+void main(){
+ vec2 uv=centre(at);
+ vec3 c=point(uv);
+ gl_FragColor=shadeContact(uv,c);
+ reflectedLight=traceReflection(uv,-c.z);
+}`;
 const northPane72=`float pane68(vec2 uv,float z){
  if(z<=1.5||worldEye.z<=-8.409||worldEye.z>=2.89)return 0.;
  vec3 path=worldAxes*vec3((2.*uv-1.+shift)*lens,-1.)*z;
@@ -1735,6 +1751,7 @@ export function createOptics(renderer){
   live:false,next:0,jitter:new THREE.Vector2(),clip:new THREE.Matrix4()};
  const pan68=motion&&trackPan68(renderer,stop);
  let following=false,walkPace=20,recent=0;
+ let pressure=0,headroom=0,wasWalking=false;
  let travelling,slow=false,first=0,previous,pace=18,settle=0;
  let held,ladder,samples=0,tier=2,weight=1,quality=0,scale=1,lastDusk=0;
  const view=new THREE.Matrix4(),last=new THREE.Matrix4();
@@ -1750,9 +1767,28 @@ export function createOptics(renderer){
   const samePose53=!reset&&last.equals(view);
   if(!samePose53){last.copy(view);settle=now+113;}
   const moving=now<settle;
-  // Sample only native-resolution frames. Hysteresis avoids alternating
-  // walk quality when a slower room opens into a compact reading bay.
-  if(dt>4&&dt<165&&scale===1&&selected==null){
+  // On touch screens, use the existing 86% walk buffer earlier when
+  // several consecutive camera frames miss their budget. Ignore loading,
+  // teleports and the first sample after a pause or a resize. Never let
+  // a slow book inspection or an idle animation reduce the walk quality.
+  if(lean){
+   const walking=!reset&&!samePose53&&selected==null;
+   if(reset||dt>=165||selected!=null){
+    pressure=headroom=0;
+   }else if(dt>4&&scale===1){
+    if(walking&&wasWalking){
+     pressure=Math.max(0,pressure+(dt>=40?3:dt>=27?2:dt>=22?1:-1));
+     if(pressure>=12)slow=true;
+    }else if(!moving)pressure=0;
+    // Stay at one resolution throughout a sustained walk. Test recovery
+    // only on sharp frames, without allocating a string of new targets.
+    if(!moving&&slow){
+     headroom=dt<22?headroom+dt:Math.max(0,headroom-2*dt);
+     if(headroom>650){slow=false;headroom=0;}
+    }else headroom=0;
+   }
+   wasWalking=walking;
+  }else if(dt>4&&dt<165&&scale===1&&selected==null){
    pace=pace*.91+dt*.09;
    // Track sustained walking cost separately from the full-resolution
    // samples taken while at rest. Exclude arrivals, dropped tabs, and
@@ -1761,7 +1797,7 @@ export function createOptics(renderer){
     walkPace+=.14*(Math.min(dt,walkPace+23.)-walkPace);
     recent++;
    }
-   if(++first>26&&pace>31.4&&(lean||pace>43||recent>=9&&walkPace>29.6))slow=true;
+   if(++first>26&&pace>31.4&&(pace>43||recent>=9&&walkPace>29.6))slow=true;
    else if(first>48&&pace<22.9)slow=false;
    if(pace>51)tier=1;
    else if(pace<22)tier=3;
@@ -1770,7 +1806,7 @@ export function createOptics(renderer){
   following=moving&&scale===1&&selected==null&&!reset;
   if(!lean&&slow&&!travelling)walkScale=pace>43?.716:.815;
   if(reset||light>.008){stop.image=null;stop.weight=0;}
-  const next=slow&&moving?walkScale:1;
+  const next=slow&&moving&&(!lean||selected==null&&!reset&&(scale!==1||!samePose53))?walkScale:1;
   const restart=reset||next!==scale;
   weight=reset?0:Math.max(0,1.-light*12);
   scale=next;
@@ -1787,7 +1823,9 @@ function pipeline(renderer,scale,refine,traceable,motion,stop){
  const color=new THREE.WebGLRenderTarget(1,1,{type:THREE.HalfFloatType,depthTexture:depth,samples:0,generateMipmaps:traceable,minFilter:traceable?THREE.LinearMipmapLinearFilter:THREE.LinearFilter});
  const buffer=(settings={})=>new THREE.WebGLRenderTarget(1,1,{type:THREE.HalfFloatType,depthBuffer:false,...settings});
  const nearest={minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter};
- const shade=buffer({format:THREE.RGFormat,...nearest});
+ const paired=!motion&&traceable;
+ const shade=buffer({format:THREE.RGFormat,count:paired?2:1,...nearest});
+ if(paired)shade.textures[1].format=THREE.RGBAFormat;
  const bloom=buffer(),blur=buffer();
  const triangle=new THREE.BufferGeometry();
  triangle.setAttribute('position',new THREE.Float32BufferAttribute([-1,-1,0,3,-1,0,-1,3,0],3));
@@ -1804,13 +1842,16 @@ function pipeline(renderer,scale,refine,traceable,motion,stop){
   draw.uniforms=uniforms;
   return draw;
  }
- const horizon=pass(contact,shared),hot=pass(glare,shared);
+ const hot=pass(glare,shared);
  const horizontal=pass(soften,{sourceMap:bloom.texture,stepUV:across}),vertical=pass(soften,{sourceMap:blur.texture,stepUV:up});
- const sheen=traceable&&buffer(nearest);
+ const sheen=traceable&&!paired&&buffer(nearest);
  const surface={axes:new THREE.Matrix3(),eye:new THREE.Vector3(),quality:shared.quality};
- const trace=traceable&&pass(reflection,{...shared,...surface});
+ // The low-memory path still omits reflections and uses the same 11
+ // contact taps as other phones. Keep desktop tiers and phases dynamic.
+ const horizon=paired?pass(pairedFields,{...shared,...surface}):pass(motion?contact:handheld+contact,shared);
+ const trace=sheen&&pass(reflection,{...shared,...surface});
  const expose={...shared,...surface,worldEye:surface.eye,worldAxes:surface.axes,small,shadeMap:shade.texture,bloomMap:bloom.texture,
-   reflectionMap:traceable?sheen.texture:null};
+   reflectionMap:paired?shade.textures[1]:sheen?sheen.texture:null};
  const finish=!motion&&pass((traceable?'#define TRACING\n':'')+develop,expose,true);
  const record=refine&&pass('#define TRACING\n#define STORED\n'+develop,expose);
  const previousClip=stop.clip,reproject=new THREE.Matrix4(),history=new THREE.Vector3();
@@ -1851,7 +1892,7 @@ function pipeline(renderer,scale,refine,traceable,motion,stop){
   n=k=0;valid=false;
   for(const plate of plates)plate.setSize(w,h);
   color.setSize(w,h);shade.setSize(Math.ceil(w/2),Math.ceil(h/2));
-  if(traceable)sheen.setSize(shade.width,shade.height);
+  if(sheen)sheen.setSize(shade.width,shade.height);
   for(const target of [bloom,blur])target.setSize(Math.ceil(w/4),Math.ceil(h/4));
   px.set(1/w,1/h);small.set(1/shade.width,1/shade.height);
   across.set(1.38*scale/bloom.width,0);up.set(0,1.38*scale/bloom.height);
@@ -1900,12 +1941,10 @@ function pipeline(renderer,scale,refine,traceable,motion,stop){
    p[8]=x;p[9]=y;
    camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
   }}
-  horizon(shade);hot(bloom);horizontal(blur);vertical(bloom);
   surface.axes.setFromMatrix4(camera.matrixWorld);
   surface.eye.setFromMatrixPosition(camera.matrixWorld);
-  if(traceable){
-   trace(sheen);
-  }
+  horizon(shade);hot(bloom);horizontal(blur);vertical(bloom);
+  if(trace)trace(sheen);
   if(still){
    record(plates[k]);n=Math.min(n+1,4);resolve();
   }else if(motion){

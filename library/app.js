@@ -30,8 +30,11 @@ let linkedCopy=window.self===window.top?parameters.get('book'):null;
 let selected=null,activeShelf='all',yaw=0,pitch=0,feet={x:4.8,y:2.4,z:0},seated=false,ladderMode=false,ready=false;
 let lastTime=0,time=0,hovered=null,hintUntil=0,drag=null,lastHover=0,returnView=null;
 let hoverDirty=true,pointerHere=false,hoverHint=false;
-const keys=new Set(),raycaster=new THREE.Raycaster(),pointer=new THREE.Vector2(),lookEuler=new THREE.Euler(0,0,0,'YXZ');
-const pendingKeyTaps=new Set();
+const keys=new Map(),raycaster=new THREE.Raycaster(),pointer=new THREE.Vector2(),lookEuler=new THREE.Euler(0,0,0,'YXZ');
+// Independent ownership lets a second finger steer while the first walks.
+// A keyboard press and a touch (or two touches) can hold the same direction.
+const directions={w:1,arrowup:1,s:2,arrowdown:2,a:4,arrowleft:4,d:8,arrowright:8};
+let walkClock=0,firstStep=false;
 const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
 const loadJSON=async url=>{const r=await fetch(url);if(!r.ok)throw new Error(`Could not load ${url}: ${r.status}`);return r.json();};
 function toast(message,duration=3300){
@@ -67,7 +70,7 @@ function updateHover(now){
   else toast(`${books.items[index].book.title} · Select to pick up`,600);
   hoverHint=true;
 }
-function releaseMouse(){clearHover();trail=null;keys.clear();pendingKeyTaps.clear();}
+function releaseMouse(){clearHover();trail=null;keys.clear();drag=null;}
 function canWalk(){return ready&&selected===null&&!$('search-dialog').open&&!$('help-dialog').open&&!ladderMode&&!seated;}
 let detailView=null,displayPieces,pieceMoved=false;
 function seePiece(index){
@@ -109,6 +112,45 @@ function walkBy(f,s,dt){
   stepBack();clearHover();hoverDirty=true;f/=length;s/=length;
   feet=stepPosition(feet,(-Math.sin(yaw)*f+Math.cos(yaw)*s)*dt*1.65,(Math.cos(yaw)*f+Math.sin(yaw)*s)*dt*1.65);
   camera.position.x=feet.x;camera.position.z=-feet.y;camera.position.y=THREE.MathUtils.damp(camera.position.y,feet.z+EYE,18,dt);
+}
+// Integrate only the part of an interval for which each direction was
+// actually held. Event timestamps and rAF share a clock in modern browsers.
+// A frame delivered after an input can have an earlier timestamp.
+function pressTime(e){
+  const now=performance.now();
+  return e.timeStamp>0&&e.timeStamp<=now+1?e.timeStamp:now;
+}
+function advanceWalk(now,minimum=0){
+  if(!keys.size)return;
+  const dt=Math.min(.104,Math.max(minimum,(now-walkClock)/1000));
+  if(dt<=0)return;
+  walkClock=Math.max(walkClock,now);firstStep=false;
+  let mask=0;
+  for(const direction of keys.values())mask|=direction;
+  const f=Number(!!(mask&1))-Number(!!(mask&2));
+  const s=Number(!!(mask&8))-Number(!!(mask&4));
+  walkBy(f,s,dt);
+}
+function pressWalk(id,key,e){
+  if(keys.has(id)||!ready||selected!==null)return;
+  trail=null;
+  if(seated)leaveSeat();
+  if(!canWalk())return;
+  const t=pressTime(e);
+  if(keys.size)advanceWalk(t);
+  else walkClock=t;
+  firstStep=!keys.size;
+  keys.set(id,directions[key]);
+}
+function releaseWalk(id,e){
+  if(!keys.has(id))return;
+  if(e.type==='keyup'||e.type==='pointerup'){
+    // Retain the short keyboard nudge. A sub-frame touch gets at least
+    // one 60 Hz step, even with a low-precision event clock.
+    const tap=firstStep&&keys.size===1;
+    advanceWalk(pressTime(e),tap?(e.type==='keyup'?.065:1/60):0);
+  }
+  keys.delete(id);
 }
 function setLook(target){camera.lookAt(...target);lookEuler.setFromQuaternion(camera.quaternion,'YXZ');yaw=lookEuler.y;pitch=lookEuler.x;hoverDirty=true;}
 function updateLook(){pitch=THREE.MathUtils.clamp(pitch,-1.36,1.36);camera.quaternion.setFromEuler(lookEuler.set(pitch,yaw,0,'YXZ'));hoverDirty=true;}
@@ -188,36 +230,43 @@ function followTrail(dt){
     if(mechanisms.current.foyer===1)startRoute();
     return;
   }
-  const p=trail[0],dx=p.x-feet.x,dy=p.y-feet.y,dist=Math.hypot(dx,dy);
-  const stair=feet.z>.04||p.z>.04;
-  const speed=stair?1.14:feet.y< -3?2.12:1.55;
-  const step=Math.min(dist,dt*(trail.length===1?Math.min(speed,.44+dist*2):speed));
-  if(dist>0){
-    const n=Math.max(1,Math.ceil(step/.018));
-    const a=feet;
-    for(let i=1;i<=n;i++){
-      const x=a.x+dx*step/dist*i/n,y=a.y+dy*step/dist*i/n,z=floorAt(x,y,feet.z);
-      if(z===null||Math.abs(z-feet.z)>.22){trail=null;toast('Walk clear of the obstruction to continue.');return;}
-      feet={x,y,z};
+  // A long frame can span a corner. Spend its remaining time on the
+  // next segment, retaining each intermediate stair and collision test.
+  let remaining=dt;
+  while(trail&&remaining>1e-7){
+    const p=trail[0],dx=p.x-feet.x,dy=p.y-feet.y,dist=Math.hypot(dx,dy);
+    const stair=feet.z>.04||p.z>.04;
+    const speed=stair?1.14:feet.y< -3?2.12:1.55;
+    const rate=trail.length===1?Math.min(speed,.44+dist*2):speed;
+    const step=Math.min(dist,remaining*rate),dt=step/rate;
+    remaining-=dt;
+    if(dist>0){
+      const n=Math.max(1,Math.ceil(step/.018));
+      const a=feet;
+      for(let i=1;i<=n;i++){
+        const x=a.x+dx*step/dist*i/n,y=a.y+dy*step/dist*i/n,z=floorAt(x,y,feet.z);
+        if(z===null||Math.abs(z-feet.z)>.22){trail=null;toast('Walk clear of the obstruction to continue.');return;}
+        feet={x,y,z};
+      }
+      camera.position.x=feet.x;camera.position.z=-feet.y;
+      camera.position.y=THREE.MathUtils.damp(camera.position.y,EYE+feet.z,10,dt);
     }
-    camera.position.x=feet.x;camera.position.z=-feet.y;
-    camera.position.y=THREE.MathUtils.damp(camera.position.y,EYE+feet.z,10,dt);
-  }
-  // Follow the stairs and door openings with a little look-ahead. On the
-  // final approach, keep the fireplace in view while rounding the wing chair.
-  if(!stair&&feet.y>=1.22&&feet.x<=5.18)facePoint(.22,4.275,.64,dt);
-  else{
-    let a=feet,budget=stair?.83:1.75;
-    for(const node of trail){
-      const l=Math.hypot(a.x-node.x,a.y-node.y);
-      if(l>budget){a={x:a.x+(node.x-a.x)*budget/l,y:a.y+(node.y-a.y)*budget/l,z:a.z+(node.z-a.z)*budget/l};break;}
-      budget-=l;a=node;
+    // Follow the stairs and door openings with a little look-ahead. On the
+    // final approach, keep the fireplace in view while rounding the wing chair.
+    if(!stair&&feet.y>=1.22&&feet.x<=5.18)facePoint(.22,4.275,.64,dt);
+    else{
+      let a=feet,budget=stair?.83:1.75;
+      for(const node of trail){
+        const l=Math.hypot(a.x-node.x,a.y-node.y);
+        if(l>budget){a={x:a.x+(node.x-a.x)*budget/l,y:a.y+(node.y-a.y)*budget/l,z:a.z+(node.z-a.z)*budget/l};break;}
+        budget-=l;a=node;
+      }
+      facePoint(a.x,a.y,a.z+(stair?1.25:1.38),dt);
     }
-    facePoint(a.x,a.y,a.z+(stair?1.25:1.38),dt);
-  }
-  if(step>=dist-.00001){
-    trail.shift();
-    if(!trail.length){trail=null;facePoint(.22,4.275,.64,1);toast('Sit by fire for the view from the reading chair.');review.event('fireside');}
+    if(step>=dist-.00001){
+      trail.shift();
+      if(!trail.length){trail=null;facePoint(.22,4.275,.64,1);toast('Sit by fire for the view from the reading chair.');review.event('fireside');}
+    }else break;
   }
 }
 function quiet(){
@@ -395,7 +444,10 @@ function toggleLadder(){
 function syncMovingParts(){
   if(!mechanisms)return;movingBooks?.update();refreshMechanisms();hoverDirty=true;
   for(const [id,key,label] of [['foyer-door','foyer','entrance door'],['television','television','television']]){
-    const open=mechanisms.target[key]===1;$(id).textContent=(key==='television'?(open?'Conceal ':'Reveal '):(open?'Close ':'Open '))+label;$(id).setAttribute('aria-pressed',String(open));
+    const open=mechanisms.target[key]===1,button=$(id);
+    if(button.getAttribute('aria-pressed')===String(open))continue;
+    button.textContent=(key==='television'?(open?'Conceal ':'Reveal '):(open?'Close ':'Open '))+label;
+    button.setAttribute('aria-pressed',String(open));
   }
 }
 function toggleMechanism(key){
@@ -421,27 +473,45 @@ $('help').onclick=()=>{releaseMouse();$('help-dialog').showModal();};$('put-back
 $('zoom-book').onclick=()=>{const expanded=document.body.classList.toggle('book-enlarged');$('zoom-book').textContent=expanded?'Return to details':'Enlarge book';positionInspection();};
 $('close-book-view').onclick=()=>closeBook();
 $('turn-book').onclick=()=>{if(!inspection)return;const back=Math.cos(inspection.group.rotation.y)>=0;inspection.group.rotation.set(-.035,back?Math.PI:0,0);positionInspection();};
-window.addEventListener('keydown',e=>{const isInput=/INPUT|TEXTAREA|SELECT/.test(e.target.tagName);if(e.key==='Escape'){if(!document.querySelector('.room-actions').open&&!$('help-dialog').open&&!$('search-dialog').open)stepBack();trail=null;closeBook();document.querySelector('.room-actions').open=false;keys.clear();pendingKeyTaps.clear();return;}if(isInput)return;if(e.key==='/'){e.preventDefault();openSearch();return;}if($('search-dialog').open||$('help-dialog').open)return;const key=e.key.toLowerCase();if(!e.repeat&&key==='h'&&selected===null){quiet();return;}if(['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright'].includes(key)){e.preventDefault();trail=null;if(selected!==null)return;if(seated)leaveSeat();if(!keys.has(key))pendingKeyTaps.add(key);keys.add(key);}});
-window.addEventListener('keyup',e=>{
-  const key=e.key.toLowerCase();
-  // A quick tap can start and finish between two rendered frames.
-  // Apply it once if the continuous movement loop has not consumed it.
-  if(pendingKeyTaps.has(key)){
-    const forward=(pendingKeyTaps.has('w')||pendingKeyTaps.has('arrowup')?1:0)-(pendingKeyTaps.has('s')||pendingKeyTaps.has('arrowdown')?1:0);
-    const sideways=(pendingKeyTaps.has('d')||pendingKeyTaps.has('arrowright')?1:0)-(pendingKeyTaps.has('a')||pendingKeyTaps.has('arrowleft')?1:0);
-    pendingKeyTaps.clear();walkBy(forward,sideways,.065);
+window.addEventListener('keydown',e=>{
+  if(e.key==='Escape'){
+    if(!document.querySelector('.room-actions').open&&!$('help-dialog').open&&!$('search-dialog').open)stepBack();
+    trail=null;closeBook();document.querySelector('.room-actions').open=false;keys.clear();return;
   }
-  keys.delete(key);
-});window.addEventListener('blur',()=>{clearHover(true);keys.clear();pendingKeyTaps.clear();drag=null;});
-document.addEventListener('visibilitychange',()=>{clearHover(true);keys.clear();pendingKeyTaps.clear();lastTime=0;});
-document.querySelectorAll('[data-move]').forEach(b=>{const key={forward:'w',left:'a',back:'s',right:'d'}[b.dataset.move];b.addEventListener('pointerdown',e=>{e.preventDefault();trail=null;if(seated)leaveSeat();b.setPointerCapture(e.pointerId);keys.add(key);});for(const event of ['pointerup','pointercancel','lostpointercapture'])b.addEventListener(event,()=>keys.delete(key));});
+  if(/INPUT|TEXTAREA|SELECT/.test(e.target.tagName))return;
+  if(e.key==='/'){e.preventDefault();openSearch();return;}
+  if($('search-dialog').open||$('help-dialog').open)return;
+  const key=e.key.toLowerCase();
+  if(!e.repeat&&key==='h'&&selected===null){quiet();return;}
+  if(Object.hasOwn(directions,key)){e.preventDefault();pressWalk(key,key,e);}
+});
+window.addEventListener('keyup',e=>releaseWalk(e.key.toLowerCase(),e));
+function clearInput(){clearHover(true);keys.clear();drag=null;}
+window.addEventListener('blur',clearInput);
+document.addEventListener('visibilitychange',()=>{clearInput();lastTime=0;});
+document.querySelectorAll('[data-move]').forEach(b=>{
+  const key={forward:'w',left:'a',back:'s',right:'d'}[b.dataset.move];
+  b.addEventListener('pointerdown',e=>{
+    e.preventDefault();b.setPointerCapture(e.pointerId);pressWalk(e.pointerId,key,e);
+  });
+  for(const event of ['pointerup','pointercancel','lostpointercapture']){
+    b.addEventListener(event,e=>releaseWalk(e.pointerId,e));
+  }
+});
 canvas.addEventListener('pointerenter',pointAtRoom);
 canvas.addEventListener('pointerleave',()=>clearHover(true));
-canvas.addEventListener('pointerdown',e=>{if(!ready)return;clearHover(e.pointerType==='touch');trail=null;canvas.focus();drag={x:e.clientX,y:e.clientY,lastX:e.clientX,lastY:e.clientY,moved:0,id:e.pointerId};canvas.setPointerCapture(e.pointerId);});
-canvas.addEventListener('pointermove',e=>{if(!ready)return;pointAtRoom(e);
+canvas.addEventListener('pointerdown',e=>{
+  if(!ready||drag)return;
+  clearHover(e.pointerType==='touch');trail=null;canvas.focus({preventScroll:true});
+  drag={lastX:e.clientX,lastY:e.clientY,moved:0,id:e.pointerId};
+  canvas.setPointerCapture(e.pointerId);
+});
+function movePointer(e){
+  if(!ready||drag&&drag.id!==e.pointerId)return;
+  pointAtRoom(e);
   if(!drag)return;
   const dx=e.clientX-drag.lastX,dy=e.clientY-drag.lastY;
-  if(drag){drag.lastX=e.clientX;drag.lastY=e.clientY;drag.moved+=Math.abs(dx)+Math.abs(dy);}
+  drag.lastX=e.clientX;drag.lastY=e.clientY;drag.moved+=Math.abs(dx)+Math.abs(dy);
   if(inspection){inspection.group.rotation.y+=dx*.008;inspection.group.rotation.x=THREE.MathUtils.clamp(inspection.group.rotation.x+dy*.008,-1.35,1.35);positionInspection();}
   else if(detailView){
     const d=detailView;
@@ -450,9 +520,24 @@ canvas.addEventListener('pointermove',e=>{if(!ready)return;pointAtRoom(e);
     axis.set(1,0,0).applyQuaternion(camera.quaternion);
     d.group.rotateOnWorldAxis(axis,dy*.008);pieceMoved=true;
   }else{yaw+=dx*.003;pitch+=dy*.003;updateLook();}
+}
+canvas.addEventListener('pointermove',movePointer);
+canvas.addEventListener('pointerup',e=>{
+  if(!ready||drag?.id!==e.pointerId)return;
+  // A fast swipe can finish between coalesced move events.
+  if(drag.lastX!==e.clientX||drag.lastY!==e.clientY)movePointer(e);
+  const tap=drag.moved<8;drag=null;
+  if(tap&&selected===null){
+    pointer.set(e.clientX/innerWidth*2-1,-e.clientY/innerHeight*2+1);
+    const index=detailView?null:pickBook();
+    if(index===-1)toggleLadder();
+    else if(index===-2||index===-3)seePiece(index);
+    else if(index!==null)selectBook(books.items[index].bookId);
+  }
 });
-canvas.addEventListener('pointerup',e=>{if(!ready)return;if(drag&&drag.moved<8&&selected===null){pointer.set(e.clientX/innerWidth*2-1,-e.clientY/innerHeight*2+1);const index=detailView?null:pickBook();if(index===-1)toggleLadder();else if(index===-2||index===-3)seePiece(index);else if(index!==null)selectBook(books.items[index].bookId);}drag=null;});
-canvas.addEventListener('pointercancel',()=>{clearHover(true);drag=null;});
+for(const event of ['pointercancel','lostpointercapture'])canvas.addEventListener(event,e=>{
+  if(drag?.id===e.pointerId){clearHover(true);drag=null;}
+});
 function pickBook(){
   if(!books)return null;crop(camera);camera.updateWorldMatrix(true,false);room?.updateWorldMatrix(true,true);raycaster.setFromCamera(pointer,camera);
   const book=visibleBookHit(raycaster,books.volumes,room);
@@ -473,6 +558,34 @@ function pickBook(){
     });
     return blocked?null:hit===rung?-1:hit.point.y<1.78?-2:-3;
   }finally{raycaster.far=far;}
+}
+
+// Compile in the same colour space as the scene. Preparing against
+// the default canvas would create a different program for every light.
+async function prepareWalk(){
+  const linear=optics.hdr?new THREE.WebGLRenderTarget(1,1,{
+    type:THREE.HalfFloatType,depthTexture:new THREE.DepthTexture(1,1,THREE.UnsignedIntType)
+  }):null;
+  let pending;
+  try{
+    if(linear)renderer.setRenderTarget(linear);
+    // Reed and bark materials pick their depth variant at draw time.
+    // Let them choose it before Three builds the program cache keys.
+    weather.exterior.traverse(node=>{
+      const m=node.material;
+      if(m?.isMaterial&&Object.hasOwn(m,'onBeforeRender'))
+        m.onBeforeRender(renderer,scene,camera,node.geometry,node,null);
+    });
+    pending=Promise.all([renderer.compileAsync(scene,camera),books.near.prepare(renderer,scene,camera)]);
+  }finally{
+    if(linear){renderer.setRenderTarget(null);linear.dispose();}
+  }
+  await pending;
+  // Three r180 defers link diagnostics and location lookups until the
+  // first draw. Resolve them before a turn can block on the GPU queue.
+  if(!renderer.getContext().isContextLost()){
+    for(const program of renderer.info.programs)program.getUniforms?.();
+  }
 }
 
 async function initialize(){
@@ -517,6 +630,8 @@ async function initialize(){
     movingBooks=attachMovingBooks(books,manifest,mechanisms);
     configureNavigation(mechanisms,weather.surfaces);syncMovingParts();
     lightButton();setHour(hour);
+    await prepareWalk().catch(error=>console.warn('Using on-demand material setup.',error));
+    if(renderer.getContext().isContextLost())return;
     if(window.self!==window.top&&parameters.get('compare')==='1'){
       document.body.classList.add('quiet');
       $('quiet').style.display='none';
@@ -558,15 +673,14 @@ function frame(now){
       const t=reduced?hour:THREE.MathUtils.damp(lightingRig.dusk.value,hour,3,dt);
       setHour(Math.abs(t-hour)<.003?hour:t);
     }
-    if(canWalk()){let f=(keys.has('w')||keys.has('arrowup')?1:0)-(keys.has('s')||keys.has('arrowdown')?1:0),s=(keys.has('d')||keys.has('arrowright')?1:0)-(keys.has('a')||keys.has('arrowleft')?1:0);
-      if(dt>0){walkBy(f,s,dt);pendingKeyTaps.clear();}
-    }
+    if(dt>0)advanceWalk(now);
     crop(camera);books.updateView(camera);
     if(!reduced)weather.update(dt,time);
     hearthFire.update(time);lightingRig.pulse.value=hearthFire.flicker.value;
     updateHover(now);
     reflectWindows(camera,now,lightingRig.dusk.value,selected,getLadderY(),mechanisms.current,mechanismMoved);
-    syncContext();if(now>hintUntil)$('hint').textContent='';optics.render(scene,camera,mechanismMoved||pieceMoved,selected,getLadderY(),lightingRig.dusk.value);pieceMoved=false;
+    syncContext();if(now>hintUntil&&hintUntil){$('hint').textContent='';hintUntil=0;}
+    optics.render(scene,camera,mechanismMoved||pieceMoved,selected,getLadderY(),lightingRig.dusk.value);pieceMoved=false;
     if(inspection){
       renderer.autoClear=false;renderer.clearDepth();renderer.render(bookScene,bookCamera);renderer.autoClear=true;
     }
